@@ -1,0 +1,73 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-yali}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-yali_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-yalidetector}
+    ports:
+      - "5432:5432"
+    volumes:
+      - yali_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-yali} -d ${POSTGRES_DB:-yalidetector}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  security-service:
+    build:
+      context: ./services/security-service
+    environment:
+      INTERNAL_HMAC_SECRET: ${INTERNAL_HMAC_SECRET:?Set INTERNAL_HMAC_SECRET}
+    ports:
+      - "8081:8081"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/internal/security/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  ai-orchestrator:
+    build:
+      context: ./services/ai-orchestrator
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-4-hydrogen}
+      INTERNAL_HMAC_SECRET: ${INTERNAL_HMAC_SECRET:?Set INTERNAL_HMAC_SECRET}
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c 'import urllib.request; urllib.request.urlopen(\"http://localhost:8000/internal/ai/health\")' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  gateway:
+    image: node:22-alpine
+    working_dir: /app
+    volumes:
+      - .:/app
+    command: sh -c "npm ci && npm run build && NODE_ENV=production node --import tsx server.ts"
+    environment:
+      PORT: "3000"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-yali}:${POSTGRES_PASSWORD:-yali_change_me}@postgres:5432/${POSTGRES_DB:-yalidetector}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
+      INTERNAL_HMAC_SECRET: ${INTERNAL_HMAC_SECRET:?Set INTERNAL_HMAC_SECRET}
+      JAVA_SECURITY_SERVICE_URL: http://security-service:8081
+      PYTHON_AI_SERVICE_URL: http://ai-orchestrator:8000
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-4-hydrogen}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000}
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      security-service:
+        condition: service_healthy
+      ai-orchestrator:
+        condition: service_healthy
+
+volumes:
+  yali_pgdata:

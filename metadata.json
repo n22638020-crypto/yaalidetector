@@ -1,0 +1,6 @@
+{
+  "name": "TruthLens AI",
+  "description": "AI Media Verification platform to detect deepfakes, fact-check claims, and analyze media with transparent evidence.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

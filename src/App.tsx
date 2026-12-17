@@ -1,0 +1,589 @@
+import { useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { AccountReadyScreen } from './components/AccountReadyScreen';
+import { AppShell } from './components/AppShell';
+import { AuthScreen } from './components/AuthScreen';
+import { DashboardView } from './components/DashboardView';
+import { HistoryReportsView } from './components/HistoryReportsView';
+import { InvestigationReportView } from './components/InvestigationReportView';
+import { NeuralBackground } from './components/NeuralBackground';
+import { NewInvestigationView } from './components/NewInvestigationView';
+import { SettingsView } from './components/SettingsView';
+import {
+  DEFAULT_USER_PROFILE,
+  SEED_ACTIVITIES,
+  SEED_INVESTIGATIONS,
+} from './data/seedData';
+import {
+  deleteReportApi,
+  fetchHistoryInvestigations,
+  getAccessToken,
+  logoutUser,
+  searchInvestigationsApi,
+  toggleSavedReportApi,
+  updateUserProfileApi,
+} from './services/apiClient';
+import { validateSearchQuery } from './utils/truthlens';
+import type {
+  ActivityItem,
+  Investigation,
+  ScreenView,
+  UserProfile,
+  WorkspaceTab,
+} from './types';
+
+export default function App() {
+  const autostart =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('autostart') === '1';
+
+  const [screen, setScreen] = useState<ScreenView>(() =>
+    autostart ? 'workspace' : 'auth'
+  );
+
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('home');
+  const [investigationMode, setInvestigationMode] = useState<'url' | 'upload'>('url');
+  const [toolFocus, setToolFocus] = useState<string | undefined>(undefined);
+
+  const [user, setUser] = useState<UserProfile>(DEFAULT_USER_PROFILE);
+  const [investigations, setInvestigations] = useState<Investigation[]>(() =>
+    autostart ? SEED_INVESTIGATIONS : []
+  );
+  const [activities, setActivities] = useState<ActivityItem[]>(() =>
+    autostart ? SEED_ACTIVITIES : []
+  );
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [activeSearch, setActiveSearch] = useState<{
+    query: string;
+    results: Investigation[];
+    source: 'database' | 'ai-orchestrator';
+  } | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const [selectedReport, setSelectedReport] = useState<Investigation | null>(null);
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  const hydrateUserInvestigations = async () => {
+    try {
+      const records = await fetchHistoryInvestigations();
+      setInvestigations(records);
+      const derivedActivities: ActivityItem[] = records.slice(0, 6).map((item) => ({
+        id: `act-${item.id}`,
+        kind:
+          item.result === 'UNREAL' ||
+          item.result === 'Manipulated' ||
+          item.result === 'Likely False'
+            ? 'deepfake'
+            : 'completed',
+        title:
+          item.result === 'UNREAL' ||
+          item.result === 'Manipulated' ||
+          item.result === 'Likely False'
+            ? 'Potential deepfake detected'
+            : 'Investigation completed',
+        subtitle: item.title,
+        timeAgo: item.dateLabel,
+        timestamp: item.createdAt,
+        investigationId: item.id,
+      }));
+      setActivities(derivedActivities);
+    } catch {
+      // Keep current list cleanly if history request cannot complete
+    }
+  };
+
+  const handleCompleteAuth = async (payload: {
+    user: UserProfile;
+    mode: 'signup' | 'signin';
+  }) => {
+    setUser(payload.user);
+    if (payload.mode === 'signup') {
+      setInvestigations([]);
+      setActivities([]);
+      setUnreadCount(0);
+      setScreen('account-ready');
+    } else {
+      await hydrateUserInvestigations();
+      setActiveTab('home');
+      setScreen('workspace');
+    }
+  };
+
+  const handleStartInvestigation = (
+    mode: 'url' | 'upload' = 'url',
+    focus?: string
+  ) => {
+    setInvestigationMode(mode);
+    setToolFocus(focus);
+    setActiveTab('investigations');
+    setScreen('workspace');
+  };
+
+  const handleAnalysisComplete = (
+    created: Investigation,
+    meta: {
+      sourceUrl?: string;
+      fileName?: string;
+      thumbnailUrl?: string;
+      videoPreviewUrl?: string;
+    }
+  ) => {
+    const merged: Investigation = {
+      ...created,
+      thumbnailUrl: meta.thumbnailUrl || created.thumbnailUrl,
+      videoPreviewUrl: meta.videoPreviewUrl || created.videoPreviewUrl,
+      sourceUrl: meta.sourceUrl || created.sourceUrl,
+      fileName: meta.fileName || created.fileName,
+    };
+
+    const activityKind: ActivityItem['kind'] =
+      merged.result === 'UNREAL' ||
+      merged.result === 'Manipulated' ||
+      merged.result === 'Likely False'
+        ? 'deepfake'
+        : 'completed';
+
+    const newActivity: ActivityItem = {
+      id: `act-${merged.createdAt}`,
+      kind: activityKind,
+      title:
+        activityKind === 'deepfake'
+          ? 'Potential deepfake detected'
+          : 'Investigation completed',
+      subtitle: merged.title,
+      timeAgo: 'Just now',
+      timestamp: merged.createdAt,
+      investigationId: merged.id,
+    };
+
+    setInvestigations((prev) => [merged, ...prev]);
+    setActivities((prev) => [newActivity, ...prev]);
+    setUnreadCount((c) => c + 1);
+    setSelectedReport(merged);
+  };
+
+  const handleToggleSaveReport = async (id: string) => {
+    let targetTitle = '';
+    let nextSaved = false;
+
+    setInvestigations((prev) =>
+      prev.map((item) => {
+        if (item.id === id) {
+          targetTitle = item.title;
+          nextSaved = !item.saved;
+          return { ...item, saved: nextSaved };
+        }
+        return item;
+      })
+    );
+
+    if (selectedReport?.id === id) {
+      setSelectedReport((prev) => (prev ? { ...prev, saved: nextSaved } : null));
+    }
+
+    if (activeSearch) {
+      setActiveSearch((prev) =>
+        prev
+          ? {
+              ...prev,
+              results: prev.results.map((item) =>
+                item.id === id ? { ...item, saved: nextSaved } : item
+              ),
+            }
+          : null
+      );
+    }
+
+    if (getAccessToken()) {
+      try {
+        const res = await toggleSavedReportApi(id);
+        nextSaved = res.saved;
+        setInvestigations((prev) =>
+          prev.map((item) =>
+            item.id === id ? { ...item, saved: res.saved } : item
+          )
+        );
+        if (activeSearch) {
+          setActiveSearch((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  results: prev.results.map((item) =>
+                    item.id === id ? { ...item, saved: res.saved } : item
+                  ),
+                }
+              : null
+          );
+        }
+      } catch {
+        // Revert optimistic update if API denies or fails
+        setInvestigations((prev) =>
+          prev.map((item) =>
+            item.id === id ? { ...item, saved: !nextSaved } : item
+          )
+        );
+        return;
+      }
+    }
+
+    if (nextSaved && targetTitle) {
+      const now = Date.now();
+      setActivities((prev) => [
+        {
+          id: `act-${now}`,
+          kind: 'saved',
+          title: 'Report saved',
+          subtitle: targetTitle,
+          timeAgo: 'Just now',
+          timestamp: now,
+          investigationId: id,
+        },
+        ...prev,
+      ]);
+    }
+  };
+
+  const handleDeleteInvestigation = async (id: string) => {
+    const snapshot = investigations;
+    const activeSnapshot = activeSearch;
+    setInvestigations((prev) => prev.filter((item) => item.id !== id));
+    if (activeSearch) {
+      setActiveSearch((prev) =>
+        prev
+          ? { ...prev, results: prev.results.filter((item) => item.id !== id) }
+          : null
+      );
+    }
+    if (selectedReport?.id === id) {
+      setSelectedReport(null);
+    }
+    if (getAccessToken()) {
+      try {
+        await deleteReportApi(id);
+      } catch {
+        setInvestigations(snapshot);
+        setActiveSearch(activeSnapshot);
+      }
+    }
+  };
+
+  const handleSaveProfile = async (updated: UserProfile) => {
+    setUser(updated);
+    if (getAccessToken()) {
+      try {
+        await updateUserProfileApi(updated);
+      } catch {
+        // Preserve local display if offline
+      }
+    }
+    const now = Date.now();
+    setActivities((prev) => [
+      {
+        id: `act-${now}`,
+        kind: 'settings',
+        title: 'Settings updated',
+        subtitle: 'Profile & security preferences',
+        timeAgo: 'Just now',
+        timestamp: now,
+      },
+      ...prev,
+    ]);
+  };
+
+  const handleSearchChange = (nextValue: string) => {
+    setSearchQuery(nextValue);
+    if (searchError) {
+      setSearchError(null);
+    }
+    if (activeSearch && nextValue.trim() !== activeSearch.query) {
+      setActiveSearch(null);
+    }
+  };
+
+  const handleClearSearch = () => {
+    searchAbortRef.current?.abort();
+    searchAbortRef.current = null;
+    setSearchQuery('');
+    setSearchError(null);
+    setActiveSearch(null);
+    setSearchLoading(false);
+  };
+
+  const handleSearchSubmit = async (): Promise<boolean> => {
+    const validation = validateSearchQuery(searchQuery);
+    if (!validation.valid) {
+      setSearchError(
+        validation.error || 'Please enter a topic, claim, or URL to search.'
+      );
+      return false;
+    }
+
+    setSearchError(null);
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+    setSearchLoading(true);
+
+    try {
+      const response = await searchInvestigationsApi(validation.query, {
+        signal: controller.signal,
+      });
+
+      if (controller.signal.aborted) {
+        return false;
+      }
+
+      if (response.aiInvestigation) {
+        const created = response.aiInvestigation;
+        const activityKind: ActivityItem['kind'] =
+          created.result === 'Manipulated' || created.result === 'Likely False'
+            ? 'deepfake'
+            : 'completed';
+
+        setInvestigations((prev) => [
+          created,
+          ...prev.filter((item) => item.id !== created.id),
+        ]);
+        setActivities((prev) => [
+          {
+            id: `act-search-${created.createdAt}`,
+            kind: activityKind,
+            title:
+              activityKind === 'deepfake'
+                ? 'Potential deepfake detected'
+                : 'Search verification completed',
+            subtitle: created.title,
+            timeAgo: 'Just now',
+            timestamp: created.createdAt,
+            investigationId: created.id,
+          },
+          ...prev,
+        ]);
+        setUnreadCount((c) => c + 1);
+      }
+
+      setActiveSearch({
+        query: validation.query,
+        results: response.results || [],
+        source: response.source,
+      });
+      setSelectedReport(null);
+      setActiveTab('history');
+      return true;
+    } catch (err: unknown) {
+      if (
+        controller.signal.aborted &&
+        searchAbortRef.current !== controller
+      ) {
+        return false;
+      }
+      setSearchError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to complete search right now. Please try again.'
+      );
+      return false;
+    } finally {
+      if (searchAbortRef.current === controller) {
+        setSearchLoading(false);
+      }
+    }
+  };
+
+  const handleSignOut = async () => {
+    await logoutUser();
+    searchAbortRef.current?.abort();
+    searchAbortRef.current = null;
+    setUser(DEFAULT_USER_PROFILE);
+    setInvestigations([]);
+    setActivities([]);
+    setSelectedReport(null);
+    setSearchQuery('');
+    setSearchError(null);
+    setActiveSearch(null);
+    setSearchLoading(false);
+    setUnreadCount(0);
+    setScreen('auth');
+    setActiveTab('home');
+  };
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-screen bg-[#020813] text-white relative">
+        <NeuralBackground />
+
+        <AnimatePresence mode="wait">
+          {screen === 'auth' && (
+            <motion.div
+              key="screen-auth"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.22 }}
+            >
+              <AuthScreen onCompleteAuth={handleCompleteAuth} />
+            </motion.div>
+          )}
+
+          {screen === 'account-ready' && (
+            <motion.div
+              key="screen-ready"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.22 }}
+            >
+              <AccountReadyScreen
+                userName={user.fullName}
+                onStartVerifying={() => {
+                  setInvestigationMode('url');
+                  setToolFocus(undefined);
+                  setActiveTab('investigations');
+                  setScreen('workspace');
+                }}
+                onExplorePlatform={() => {
+                  setActiveTab('home');
+                  setScreen('workspace');
+                }}
+              />
+            </motion.div>
+          )}
+
+          {screen === 'workspace' && (
+            <motion.div
+              key="screen-workspace"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.22 }}
+            >
+              <AppShell
+                activeTab={selectedReport ? 'reports' : activeTab}
+                onSelectTab={(tab) => {
+                  setSelectedReport(null);
+                  if (tab === 'investigations') {
+                    setToolFocus(undefined);
+                  }
+                  setActiveTab(tab);
+                }}
+                user={user}
+                searchQuery={searchQuery}
+                onSearchChange={handleSearchChange}
+                onSearchSubmit={handleSearchSubmit}
+                onClearSearchError={() => setSearchError(null)}
+                searchLoading={searchLoading}
+                searchError={searchError}
+                activities={activities}
+                unreadCount={unreadCount}
+                onClearNotifications={() => setUnreadCount(0)}
+                onSignOut={handleSignOut}
+                activeReport={selectedReport}
+                onDismissActiveReport={() => setSelectedReport(null)}
+              >
+                <AnimatePresence mode="wait">
+                  {selectedReport ? (
+                    <motion.div
+                      key={`report-${selectedReport.id}`}
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.18 }}
+                    >
+                      <InvestigationReportView
+                        investigation={selectedReport}
+                        backLabel={
+                          activeTab === 'history'
+                            ? 'Back to History'
+                            : activeTab === 'home'
+                              ? 'Back to Dashboard'
+                              : activeTab === 'reports'
+                                ? 'Back to Reports'
+                                : 'Back to Investigation'
+                        }
+                        onBack={() => setSelectedReport(null)}
+                        onNavigateReports={() => {
+                          setSelectedReport(null);
+                          setActiveTab('reports');
+                        }}
+                        onToggleSave={handleToggleSaveReport}
+                      />
+                    </motion.div>
+                  ) : activeTab === 'home' ? (
+                    <motion.div
+                      key="tab-home"
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.18 }}
+                    >
+                      <DashboardView
+                        investigations={investigations}
+                        activities={activities}
+                        searchQuery={searchQuery}
+                        onStartInvestigation={handleStartInvestigation}
+                        onNavigateTab={setActiveTab}
+                        onOpenReport={setSelectedReport}
+                        onToggleSave={handleToggleSaveReport}
+                        onDeleteInvestigation={handleDeleteInvestigation}
+                      />
+                    </motion.div>
+                  ) : activeTab === 'investigations' ? (
+                    <motion.div
+                      key="tab-investigations"
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.18 }}
+                    >
+                      <NewInvestigationView
+                        initialMode={investigationMode}
+                        toolFocus={toolFocus}
+                        onAnalysisComplete={handleAnalysisComplete}
+                      />
+                    </motion.div>
+                  ) : activeTab === 'history' || activeTab === 'reports' ? (
+                    <motion.div
+                      key={`tab-${activeTab}`}
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.18 }}
+                    >
+                      <HistoryReportsView
+                        mode={activeTab}
+                        investigations={investigations}
+                        searchQuery={searchQuery}
+                        activeSearch={activeSearch}
+                        onClearSearch={handleClearSearch}
+                        onStartNew={() => handleStartInvestigation('url')}
+                        onOpenReport={setSelectedReport}
+                        onToggleSave={handleToggleSaveReport}
+                        onDelete={handleDeleteInvestigation}
+                      />
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      key="tab-settings"
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.18 }}
+                    >
+                      <SettingsView
+                        user={user}
+                        onSaveProfile={handleSaveProfile}
+                        onSignOut={handleSignOut}
+                      />
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </AppShell>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </MotionConfig>
+  );
+}

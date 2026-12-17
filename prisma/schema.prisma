@@ -1,0 +1,239 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  ANALYST
+  ADMIN
+}
+
+enum AnalysisStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum AgentName {
+  CLAIM_EXTRACTION
+  EVIDENCE_RESEARCH
+  SOURCE_VERIFICATION
+  CROSS_VERIFICATION
+  BIAS_AND_CONTEXT
+  REASONING
+  VIDEO_INFORMATION
+  VISUAL_ANALYSIS
+  AI_CONTENT_DETECTION
+  AUDIO_ANALYSIS
+  AUDIO_VIDEO_CONSISTENCY
+  EVIDENCE_VERIFICATION
+  FINAL_VERDICT
+}
+
+enum ExecutionStatus {
+  OK
+  RETRIED
+  FAILED
+}
+
+enum HistoryAction {
+  CREATED
+  VIEWED
+  SAVED
+  UNSAVED
+  DELETED
+}
+
+enum PolicyDecision {
+  ALLOW
+  DENY
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique @db.VarChar(255)
+  passwordHash String   @map("password_hash") @db.VarChar(255)
+  role         UserRole @default(USER)
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  profile          UserProfile?
+  authRecords      AuthRecord[]
+  analysisRequests AnalysisRequest[]
+  analysisHistory  AnalysisHistory[]
+  auditLogs        AuditLog[]
+
+  @@map("users")
+}
+
+model UserProfile {
+  id                   String   @id @default(uuid()) @db.Uuid
+  userId               String   @unique @map("user_id") @db.Uuid
+  fullName             String   @map("full_name") @db.VarChar(180)
+  planTier             String   @default("Free Plan") @map("plan_tier") @db.VarChar(60)
+  timezone             String   @default("America/Los_Angeles (PST)") @db.VarChar(100)
+  language             String   @default("English (US)") @db.VarChar(60)
+  deepScanDefault      Boolean  @default(true) @map("deep_scan_default")
+  notificationsEnabled Boolean  @default(true) @map("notifications_enabled")
+  notificationPrefs    Json     @default("{}") @map("notification_prefs")
+  securityPrefs        Json     @default("{}") @map("security_prefs")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_profiles")
+}
+
+model AuthRecord {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenJti  String    @unique @map("token_jti") @db.VarChar(128)
+  ipAddress String?   @map("ip_address") @db.VarChar(64)
+  userAgent String?   @map("user_agent") @db.VarChar(512)
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("auth_records")
+}
+
+model AnalysisRequest {
+  id             String         @id @default(uuid()) @db.Uuid
+  userId         String         @map("user_id") @db.Uuid
+  inputMode      String         @map("input_mode") @db.VarChar(24)
+  sourceUrl      String?        @map("source_url")
+  submittedClaim String?        @map("submitted_claim")
+  fileName       String?        @map("file_name") @db.VarChar(255)
+  mimeType       String?        @map("mime_type") @db.VarChar(120)
+  toolFocus      String         @default("Media Verification & Deepfake Detection") @map("tool_focus") @db.VarChar(120)
+  status         AnalysisStatus @default(PENDING)
+  createdAt      DateTime       @default(now()) @map("created_at")
+  updatedAt      DateTime       @updatedAt @map("updated_at")
+
+  user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agentExecutions    AgentExecution[]
+  evidenceSources    EvidenceSource[]
+  verificationResult VerificationResult?
+  finalReport        FinalReport?
+
+  @@index([userId, createdAt])
+  @@map("analysis_requests")
+}
+
+model AgentExecution {
+  id             String          @id @default(uuid()) @db.Uuid
+  requestId      String          @map("request_id") @db.Uuid
+  agentName      AgentName       @map("agent_name")
+  executionOrder Int             @map("execution_order")
+  status         ExecutionStatus @default(OK)
+  inputPayload   Json            @map("input_payload")
+  outputPayload  Json            @map("output_payload")
+  latencyMs      Int             @map("latency_ms")
+  retryCount     Int             @default(0) @map("retry_count")
+  errorMessage   String?         @map("error_message")
+  createdAt      DateTime        @default(now()) @map("created_at")
+
+  request AnalysisRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([requestId, executionOrder])
+  @@map("agent_executions")
+}
+
+model EvidenceSource {
+  id               String   @id @default(uuid()) @db.Uuid
+  requestId        String   @map("request_id") @db.Uuid
+  title            String   @db.VarChar(320)
+  url              String
+  domain           String   @db.VarChar(180)
+  reliabilityTier  String   @map("reliability_tier") @db.VarChar(60)
+  credibilityScore Float    @map("credibility_score")
+  verifiedByAgent  Boolean  @default(true) @map("verified_by_agent")
+  snippet          String?
+  retrievedAt      DateTime @default(now()) @map("retrieved_at")
+
+  request AnalysisRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([requestId])
+  @@map("evidence_sources")
+}
+
+model VerificationResult {
+  id               String   @id @default(uuid()) @db.Uuid
+  requestId        String   @unique @map("request_id") @db.Uuid
+  mediaType        String   @map("media_type") @db.VarChar(32)
+  verdict          String   @db.VarChar(48)
+  confidenceScore  Int      @map("confidence_score")
+  uncertaintyScore Int      @map("uncertainty_score")
+  signals          Json     @default("[]")
+  biasAssessment   Json     @default("{}") @map("bias_assessment")
+  reasoningChain   Json     @default("[]") @map("reasoning_chain")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  request     AnalysisRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  finalReport FinalReport?
+
+  @@map("verification_results")
+}
+
+model FinalReport {
+  id               String   @id @default(uuid()) @db.Uuid
+  requestId        String   @unique @map("request_id") @db.Uuid
+  resultId         String   @unique @map("result_id") @db.Uuid
+  title            String   @db.VarChar(255)
+  subtitle         String
+  executiveSummary String   @map("executive_summary")
+  findings         Json     @default("[]")
+  uncertaintyNotes String   @map("uncertainty_notes")
+  citations        Json     @default("[]")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  request AnalysisRequest    @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  result  VerificationResult @relation(fields: [resultId], references: [id], onDelete: Cascade)
+  history AnalysisHistory[]
+
+  @@map("final_reports")
+}
+
+model AnalysisHistory {
+  id         String        @id @default(uuid()) @db.Uuid
+  userId     String        @map("user_id") @db.Uuid
+  reportId   String        @map("report_id") @db.Uuid
+  actionType HistoryAction @default(CREATED) @map("action_type")
+  isSaved    Boolean       @default(false) @map("is_saved")
+  createdAt  DateTime      @default(now()) @map("created_at")
+
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  report FinalReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("analysis_history")
+}
+
+model AuditLog {
+  id             String         @id @default(uuid()) @db.Uuid
+  userId         String?        @map("user_id") @db.Uuid
+  actorService   String         @map("actor_service") @db.VarChar(64)
+  action         String         @db.VarChar(120)
+  resourceType   String         @map("resource_type") @db.VarChar(64)
+  resourceId     String?        @map("resource_id") @db.VarChar(120)
+  policyDecision PolicyDecision @default(ALLOW) @map("policy_decision")
+  metadata       Json           @default("{}")
+  ipAddress      String?        @map("ip_address") @db.VarChar(64)
+  createdAt      DateTime       @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([action, createdAt])
+  @@map("audit_logs")
+}

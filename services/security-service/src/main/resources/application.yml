@@ -1,0 +1,12 @@
+server:
+  port: ${PORT:8081}
+
+spring:
+  application:
+    name: yali-security-service
+
+yali:
+  security:
+    internal-hmac-secret: ${INTERNAL_HMAC_SECRET:}
+    max-payload-bytes: 26214400
+    replay-window-ms: 300000
