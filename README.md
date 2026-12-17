@@ -40,3 +40,4 @@ Created as an AI and web development project.
 ---
 
 More features and documentation will be added as the project develops.
+https://yaali-detector.vercel.app/
