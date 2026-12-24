@@ -125,6 +125,10 @@ router.post('/register', authRateLimiter, async (req, res) => {
       user: formatUserResponse(user),
     });
   } catch (err) {
+    if (err?.code === 'DUPLICATE_EMAIL' || err?.code === 'P2002') {
+      res.status(409).json({ error: 'An account with this email already exists.' });
+      return;
+    }
     console.error('Register error:', err);
     res.status(500).json({ error: 'Unable to create account right now.' });
   }

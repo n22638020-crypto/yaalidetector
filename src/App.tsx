@@ -23,7 +23,11 @@ import {
   toggleSavedReportApi,
   updateUserProfileApi,
 } from './services/apiClient';
-import { validateSearchQuery } from './utils/truthlens';
+import {
+  looksLikeVideoUrl,
+  normalizeSubmittedUrl,
+  validateSearchQuery,
+} from './utils/truthlens';
 import type {
   ActivityItem,
   Investigation,
@@ -56,6 +60,9 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchRequiresUpload, setSearchRequiresUpload] = useState(false);
+  const [queuedInvestigationUrl, setQueuedInvestigationUrl] = useState('');
+  const [queuedInvestigationKey, setQueuedInvestigationKey] = useState(0);
   const [activeSearch, setActiveSearch] = useState<{
     query: string;
     results: Investigation[];
@@ -296,6 +303,7 @@ export default function App() {
     setSearchQuery(nextValue);
     if (searchError) {
       setSearchError(null);
+      setSearchRequiresUpload(false);
     }
     if (activeSearch && nextValue.trim() !== activeSearch.query) {
       setActiveSearch(null);
@@ -307,27 +315,72 @@ export default function App() {
     searchAbortRef.current = null;
     setSearchQuery('');
     setSearchError(null);
+    setSearchRequiresUpload(false);
     setActiveSearch(null);
     setSearchLoading(false);
+  };
+
+  const handleUploadVideoFromSearch = () => {
+    setSearchError(null);
+    setSearchRequiresUpload(false);
+    setSelectedReport(null);
+    setInvestigationMode('upload');
+    setToolFocus(undefined);
+    setActiveTab('investigations');
+    setScreen('workspace');
   };
 
   const handleSearchSubmit = async (): Promise<boolean> => {
     const validation = validateSearchQuery(searchQuery);
     if (!validation.valid) {
+      setSearchRequiresUpload(false);
       setSearchError(
         validation.error || 'Please enter a topic, claim, or URL to search.'
       );
       return false;
     }
 
+    const normalizedQuery = normalizeSubmittedUrl(validation.query);
+    const isVideoUrl = looksLikeVideoUrl(normalizedQuery);
+
     setSearchError(null);
+    setSearchRequiresUpload(false);
     searchAbortRef.current?.abort();
     const controller = new AbortController();
     searchAbortRef.current = controller;
     setSearchLoading(true);
 
     try {
-      const response = await searchInvestigationsApi(validation.query, {
+      // For video URLs (YouTube, Instagram, TikTok, etc.), check saved reports first;
+      // if none match, hand off to the live 8-stage Investigation Process view.
+      if (isVideoUrl) {
+        const dbCheck = await searchInvestigationsApi(normalizedQuery, {
+          signal: controller.signal,
+          skipAi: true,
+        });
+        if (controller.signal.aborted) {
+          return false;
+        }
+        if (dbCheck.results && dbCheck.results.length > 0) {
+          setActiveSearch({
+            query: normalizedQuery,
+            results: dbCheck.results,
+            source: 'database',
+          });
+          setSelectedReport(null);
+          setActiveTab('history');
+          return true;
+        }
+        setSelectedReport(null);
+        setInvestigationMode('url');
+        setToolFocus(undefined);
+        setQueuedInvestigationUrl(normalizedQuery);
+        setQueuedInvestigationKey((k) => k + 1);
+        setActiveTab('investigations');
+        return true;
+      }
+
+      const response = await searchInvestigationsApi(normalizedQuery, {
         signal: controller.signal,
       });
 
@@ -365,7 +418,7 @@ export default function App() {
       }
 
       setActiveSearch({
-        query: validation.query,
+        query: normalizedQuery,
         results: response.results || [],
         source: response.source,
       });
@@ -379,6 +432,15 @@ export default function App() {
       ) {
         return false;
       }
+      const apiErr = err as Error & {
+        errorCode?: string;
+        requiresUpload?: boolean;
+      };
+      const needsUpload =
+        Boolean(apiErr?.requiresUpload) ||
+        apiErr?.errorCode === 'VIDEO_ACCESS_UNAVAILABLE' ||
+        (err instanceof Error && err.message.includes('Video access unavailable'));
+      setSearchRequiresUpload(needsUpload);
       setSearchError(
         err instanceof Error
           ? err.message
@@ -402,6 +464,8 @@ export default function App() {
     setSelectedReport(null);
     setSearchQuery('');
     setSearchError(null);
+    setSearchRequiresUpload(false);
+    setQueuedInvestigationUrl('');
     setActiveSearch(null);
     setSearchLoading(false);
     setUnreadCount(0);
@@ -463,6 +527,7 @@ export default function App() {
                 activeTab={selectedReport ? 'reports' : activeTab}
                 onSelectTab={(tab) => {
                   setSelectedReport(null);
+                  setQueuedInvestigationUrl('');
                   if (tab === 'investigations') {
                     setToolFocus(undefined);
                   }
@@ -472,9 +537,14 @@ export default function App() {
                 searchQuery={searchQuery}
                 onSearchChange={handleSearchChange}
                 onSearchSubmit={handleSearchSubmit}
-                onClearSearchError={() => setSearchError(null)}
+                onClearSearchError={() => {
+                  setSearchError(null);
+                  setSearchRequiresUpload(false);
+                }}
                 searchLoading={searchLoading}
                 searchError={searchError}
+                searchRequiresUpload={searchRequiresUpload}
+                onUploadVideoFromSearch={handleUploadVideoFromSearch}
                 activities={activities}
                 unreadCount={unreadCount}
                 onClearNotifications={() => setUnreadCount(0)}
@@ -539,6 +609,9 @@ export default function App() {
                     >
                       <NewInvestigationView
                         initialMode={investigationMode}
+                        initialUrl={queuedInvestigationUrl}
+                        autoStartKey={queuedInvestigationKey}
+                        onConsumeQueuedUrl={() => setQueuedInvestigationUrl('')}
                         toolFocus={toolFocus}
                         onAnalysisComplete={handleAnalysisComplete}
                       />

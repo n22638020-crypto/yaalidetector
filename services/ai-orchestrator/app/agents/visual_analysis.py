@@ -24,6 +24,13 @@ VALID_MEDIA_STYLES = {
     "inaccessible",
 }
 
+VALID_FRAME_STATUSES = {
+    "authentic",
+    "suspicious",
+    "synthetic",
+    "inspected",
+}
+
 
 @dataclass
 class VisualAnalysisInput:
@@ -56,6 +63,7 @@ class VisualAnalysisAgent(BaseVerificationAgent[VisualAnalysisInput, VisualAnaly
         "- rendering_and_lighting_notes (string)\n"
         "- visual_authenticity_score (integer 1-99; higher = authentic real camera or authentic non-AI traditional animation; lower = synthetic/manipulated)\n"
         "- inconsistencies_detected (string[], empty if none observed)\n"
+        "- frame_assessments (array with one entry per provided [Frame N] marker: {frame_index (1-based int matching the provided label), status ('authentic'|'suspicious'|'synthetic'), region (short area label e.g. 'face'|'lips'|'hands'|'background'|'lighting'|'full_frame'), observation (concise 1 sentence stating what looks real or fake in that exact frame)})\n"
         "- limitations (string[])\n"
         "- agent_summary (1-2 clear sentences)"
     )
@@ -181,6 +189,38 @@ class VisualAnalysisAgent(BaseVerificationAgent[VisualAnalysisInput, VisualAnaly
         if used_fallback_frames_only:
             limitations.insert(0, "Only static thumbnail keyframes were accessible; continuous temporal frame motion could not be verified.")
 
+        raw_frame_assessments = data.get("frame_assessments") or []
+        normalized_assessments: List[Dict[str, Any]] = []
+        seen_indices = set()
+        if isinstance(raw_frame_assessments, list) and artifact.frames:
+            max_idx = len(artifact.frames)
+            for item in raw_frame_assessments:
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    f_idx = int(item.get("frame_index") or item.get("frameIndex") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if f_idx < 1 or f_idx > max_idx or f_idx in seen_indices:
+                    continue
+                seen_indices.add(f_idx)
+                raw_status = str(item.get("status") or "inspected").strip().lower()
+                if raw_status not in VALID_FRAME_STATUSES:
+                    raw_status = "inspected"
+                region = str(item.get("region") or "").strip()[:40]
+                obs = str(item.get("observation") or "").strip()[:260]
+                real_frame = artifact.frames[f_idx - 1]
+                normalized_assessments.append(
+                    {
+                        "frameIndex": f_idx,
+                        "timestampLabel": real_frame.timestamp_label,
+                        "status": raw_status,
+                        "region": region,
+                        "observation": obs,
+                    }
+                )
+            normalized_assessments.sort(key=lambda x: x["frameIndex"])
+
         return VisualAnalysisOutput(
             visual_inspected=True,
             media_style=media_style,
@@ -191,4 +231,5 @@ class VisualAnalysisAgent(BaseVerificationAgent[VisualAnalysisInput, VisualAnaly
             inconsistencies_detected=inconsistencies,
             limitations=limitations,
             agent_summary=str(data.get("agent_summary") or "").strip() or f"Visual classification: {media_style.replace('_', ' ')}.",
+            frame_assessments=normalized_assessments,
         )

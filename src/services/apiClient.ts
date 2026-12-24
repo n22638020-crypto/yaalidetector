@@ -42,6 +42,7 @@ async function apiFetch<T>(
       statusCode?: number;
       errorCode?: string;
       requiresUpload?: boolean;
+      errorDetail?: string;
     };
     err.statusCode = response.status;
     if (data && typeof data.errorCode === 'string') {
@@ -49,6 +50,9 @@ async function apiFetch<T>(
     }
     if (data && typeof data.requiresUpload === 'boolean') {
       err.requiresUpload = data.requiresUpload;
+    }
+    if (data && typeof data.errorDetail === 'string') {
+      err.errorDetail = data.errorDetail;
     }
     throw err;
   }
@@ -243,6 +247,7 @@ export interface AgentProgressEvent {
   thumbnailUrl?: string;
   videoTitle?: string;
   error?: string;
+  errorDetail?: string;
   errorCode?: string;
   requiresUpload?: boolean;
 }
@@ -298,6 +303,7 @@ export async function runForensicAnalysisStream(
       statusCode?: number;
       errorCode?: string;
       requiresUpload?: boolean;
+      errorDetail?: string;
     };
     err.statusCode = response.status;
     if (errJson && typeof errJson.errorCode === 'string') {
@@ -305,6 +311,9 @@ export async function runForensicAnalysisStream(
     }
     if (errJson && typeof errJson.requiresUpload === 'boolean') {
       err.requiresUpload = errJson.requiresUpload;
+    }
+    if (errJson && typeof errJson.errorDetail === 'string') {
+      err.errorDetail = errJson.errorDetail;
     }
     throw err;
   }
@@ -344,18 +353,23 @@ export async function runForensicAnalysisStream(
     } else if (eventName === 'error') {
       const errObj = parsed as {
         error?: string;
+        errorDetail?: string;
         errorCode?: string;
         requiresUpload?: boolean;
       };
       const err = new Error(errObj.error || 'Verification failed.') as Error & {
         errorCode?: string;
         requiresUpload?: boolean;
+        errorDetail?: string;
       };
       if (typeof errObj.errorCode === 'string') {
         err.errorCode = errObj.errorCode;
       }
       if (typeof errObj.requiresUpload === 'boolean') {
         err.requiresUpload = errObj.requiresUpload;
+      }
+      if (typeof errObj.errorDetail === 'string') {
+        err.errorDetail = errObj.errorDetail;
       }
       throw err;
     }

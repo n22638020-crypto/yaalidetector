@@ -54,7 +54,7 @@ class AudioVideoConsistencyAgent(
         "- lip_sync_notes (1-2 sentences)\n"
         "- temporal_consistency_notes (1-2 sentences)\n"
         "- consistency_score (1-99 integer)\n"
-        "- mismatches_detected (string[], empty if none)\n"
+        "- mismatches_detected (string[], empty if none; reference the specific frame index or approximate timestamp when a lip-sync lag, mouth warp, or jump cut is directly observed)\n"
         "- limitations (string[])\n"
         "- agent_summary (1-2 sentences)"
     )

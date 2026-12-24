@@ -70,12 +70,14 @@ class PipelineExecutionError(RuntimeError):
         status_code: int = 502,
         error_code: str = "",
         requires_upload: bool = False,
+        error_detail: str = "",
     ):
         super().__init__(message)
         self.executions = executions
         self.status_code = status_code
         self.error_code = error_code
         self.requires_upload = requires_upload
+        self.error_detail = error_detail
 
 
 class CentralOrchestrator:
@@ -452,6 +454,7 @@ class CentralOrchestrator:
                 "agentName": current_agent,
                 "executionOrder": current_stage,
                 "error": str(exc),
+                "errorDetail": exc.detail,
                 "errorCode": exc.error_code,
                 "requiresUpload": True,
             })
@@ -461,6 +464,7 @@ class CentralOrchestrator:
                 status_code=exc.status_code,
                 error_code=exc.error_code,
                 requires_upload=True,
+                error_detail=exc.detail,
             ) from exc
         except AgentExecutionException as exc:
             executions.append(exc.record)

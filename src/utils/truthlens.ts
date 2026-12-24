@@ -31,8 +31,12 @@ export function validateAuthForm(values: SignupFormValues): FormValidationResult
     errors.email = 'Please enter a valid email address.';
   }
 
-  if (!values.password || values.password.length < 8) {
-    errors.password = 'Password must be at least 8 characters.';
+  if (values.mode === 'signup') {
+    if (!values.password || values.password.length < 8) {
+      errors.password = 'Password must be at least 8 characters.';
+    }
+  } else if (!values.password) {
+    errors.password = 'Please enter your password.';
   }
 
   if (values.mode === 'signup' && !values.agreedToTerms) {
@@ -64,6 +68,161 @@ export function isValidHttpUrl(raw: string): boolean {
   } catch {
     return false;
   }
+}
+
+const KNOWN_URL_HOST_PREFIXES = [
+  'youtube.com',
+  'www.youtube.com',
+  'm.youtube.com',
+  'music.youtube.com',
+  'youtu.be',
+  'youtube-nocookie.com',
+  'instagram.com',
+  'www.instagram.com',
+  'm.instagram.com',
+  'instagr.am',
+  'www.instagr.am',
+  'tiktok.com',
+  'www.tiktok.com',
+  'm.tiktok.com',
+  'vm.tiktok.com',
+  'vt.tiktok.com',
+  'vimeo.com',
+  'www.vimeo.com',
+  'player.vimeo.com',
+  'facebook.com',
+  'www.facebook.com',
+  'm.facebook.com',
+  'web.facebook.com',
+  'fb.watch',
+  'fb.com',
+  'www.fb.com',
+  'ig.me',
+  'x.com',
+  'www.x.com',
+  'twitter.com',
+  'www.twitter.com',
+  'mobile.twitter.com',
+  't.co',
+  'video.twimg.com',
+  'threads.net',
+  'www.threads.net',
+  'reddit.com',
+  'www.reddit.com',
+  'old.reddit.com',
+  'v.redd.it',
+  'dailymotion.com',
+  'www.dailymotion.com',
+  'dai.ly',
+  'snapchat.com',
+  'www.snapchat.com',
+  't.snapchat.com',
+  'story.snapchat.com',
+  'pinterest.com',
+  'www.pinterest.com',
+  'pin.it',
+  'linkedin.com',
+  'www.linkedin.com',
+  'lnkd.in',
+  'twitch.tv',
+  'www.twitch.tv',
+  'm.twitch.tv',
+  'clips.twitch.tv',
+  'streamable.com',
+  'www.streamable.com',
+  'rumble.com',
+  'www.rumble.com',
+  'bitchute.com',
+  'www.bitchute.com',
+  'odysee.com',
+  'www.odysee.com',
+  'bilibili.com',
+  'www.bilibili.com',
+  'b23.tv',
+  'loom.com',
+  'www.loom.com',
+  'wistia.com',
+  'fast.wistia.net',
+  'ted.com',
+  'www.ted.com',
+  't.me',
+  'telegram.me',
+  'sharechat.com',
+  'www.sharechat.com',
+  'mojapp.in',
+  'www.mojapp.in',
+  'josh.in',
+  'www.josh.in',
+  'kwai.com',
+  'www.kwai.com',
+  'bsky.app',
+  'tumblr.com',
+  'www.tumblr.com',
+  'vk.com',
+  'www.vk.com',
+  'ok.ru',
+  'rutube.ru',
+  'imdb.com',
+  'www.imdb.com',
+  'drive.google.com',
+  'dropbox.com',
+  'www.dropbox.com',
+  'dl.dropboxusercontent.com',
+];
+
+const DIRECT_VIDEO_EXT_RE = /\.(mp4|mov|webm|mkv|m4v|avi|ogv|3gp|flv|ts|m3u8|mpd)(\?|#|$)/i;
+const BARE_DOMAIN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?::\d{1,5})?(?:[/?#].*)?$/i;
+const EMBEDDED_HTTP_URL_RE = /https?:\/\/[^\s<>"']+/i;
+
+function matchesKnownVideoHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase().replace(/\.$/, '');
+  return KNOWN_URL_HOST_PREFIXES.some(
+    (known) => lower === known || lower.endsWith(`.${known}`)
+  );
+}
+
+export function normalizeSubmittedUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  // Never coerce non-http schemes like javascript:, data:, or mailto:
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) {
+    return trimmed;
+  }
+  // Extract an embedded http(s) URL from mobile share text (e.g. "Check this reel https://...")
+  if (trimmed.includes(' ')) {
+    const embeddedMatch = trimmed.match(EMBEDDED_HTTP_URL_RE);
+    if (embeddedMatch) {
+      const cleaned = embeddedMatch[0].replace(/[),.;!?]+$/, '');
+      if (isValidHttpUrl(cleaned)) return cleaned;
+    }
+    return trimmed;
+  }
+  const hostCandidate = trimmed.split(/[/?#]/)[0].toLowerCase().replace(/:\d+$/, '');
+  const looksLikeDomain =
+    matchesKnownVideoHost(hostCandidate) ||
+    BARE_DOMAIN_RE.test(trimmed) ||
+    DIRECT_VIDEO_EXT_RE.test(trimmed);
+
+  if (looksLikeDomain) {
+    const candidate = `https://${trimmed}`;
+    return isValidHttpUrl(candidate) ? candidate : trimmed;
+  }
+  return trimmed;
+}
+
+export function looksLikeVideoUrl(raw: string): boolean {
+  const normalized = normalizeSubmittedUrl(raw);
+  if (!isValidHttpUrl(normalized)) return false;
+  try {
+    const parsed = new URL(normalized);
+    if (matchesKnownVideoHost(parsed.hostname)) return true;
+  } catch {
+    return false;
+  }
+  return DIRECT_VIDEO_EXT_RE.test(normalized);
 }
 
 export function formatInvestigationDateParts(timestamp: number): {

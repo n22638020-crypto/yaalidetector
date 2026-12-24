@@ -52,7 +52,9 @@ def build_multimodal_video_parts(
         )
 
     if include_frames and artifact.frames:
-        for frame in artifact.frames[:max_frames]:
+        for idx, frame in enumerate(artifact.frames[:max_frames], start=1):
+            ts_note = f" @ {frame.timestamp_label}" if frame.timestamp_label else ""
+            parts.append({"text": f"[Frame {idx}{ts_note} — {frame.label}]"})
             parts.append(frame.to_inline_part())
 
     if include_audio and artifact.audio_base64 and artifact.audio_mime_type:

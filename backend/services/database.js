@@ -346,6 +346,10 @@ export async function persistAnalysisPipeline({
     finalExplanation: orchestrationResult.finalExplanation || '',
     videoMetadata: orchestrationResult.videoMetadata || null,
     metricScores: orchestrationResult.metricScores || null,
+    extractedFrames: Array.isArray(orchestrationResult.extractedFrames)
+      ? orchestrationResult.extractedFrames
+      : [],
+    forensicDetails: orchestrationResult.forensicDetails || null,
   };
 
   if (prisma) {
@@ -769,6 +773,8 @@ export function mapDbRecordToInvestigation(reqItem, vr, rep, saved, execs = []) 
     finalExplanation: rep.finalExplanation || extra.finalExplanation || undefined,
     videoMetadata: rep.videoMetadata || extra.videoMetadata || undefined,
     metricScores: rep.metricScores || extra.metricScores || undefined,
+    extractedFrames: pickArray(rep.extractedFrames, extra.extractedFrames),
+    forensicDetails: rep.forensicDetails || extra.forensicDetails || undefined,
     agentTrace: execs.map((e) => ({
       agentName: e.agentName,
       executionOrder: e.executionOrder,

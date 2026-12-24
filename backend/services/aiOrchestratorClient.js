@@ -133,9 +133,11 @@ async function callRemoteFastApiOrchestrator(requestBody) {
       if (json.detail && typeof json.detail === 'object') {
         err.errorCode = json.detail.errorCode || '';
         err.requiresUpload = Boolean(json.detail.requiresUpload);
+        err.errorDetail = json.detail.errorDetail || '';
       } else {
         err.errorCode = json.errorCode || '';
         err.requiresUpload = Boolean(json.requiresUpload);
+        err.errorDetail = json.errorDetail || '';
       }
       throw err;
     }
@@ -193,6 +195,7 @@ function runLocalPythonCli(requestBody) {
           err.statusCode = parsed.statusCode || 502;
           err.errorCode = parsed.errorCode || '';
           err.requiresUpload = Boolean(parsed.requiresUpload);
+          err.errorDetail = parsed.errorDetail || '';
           reject(err);
           return;
         }
@@ -265,6 +268,7 @@ function runLocalPythonCliStream(requestBody, onEvent) {
         err.statusCode = parsed.statusCode || 502;
         err.errorCode = parsed.errorCode || '';
         err.requiresUpload = Boolean(parsed.requiresUpload);
+        err.errorDetail = parsed.errorDetail || '';
         finishError(err);
       } else if (typeof onEvent === 'function') {
         onEvent(parsed);

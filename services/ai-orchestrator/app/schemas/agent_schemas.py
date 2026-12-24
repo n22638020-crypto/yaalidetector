@@ -175,6 +175,7 @@ class VisualAnalysisOutput:
     inconsistencies_detected: List[str]
     limitations: List[str]
     agent_summary: str
+    frame_assessments: List[Dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -288,6 +289,8 @@ class VerificationReportOutput:
     final_explanation: str = ""
     video_metadata: Optional[Dict[str, Any]] = None
     metric_scores: Optional[Dict[str, int]] = None
+    extracted_frames: List[Dict[str, Any]] = field(default_factory=list)
+    forensic_details: Optional[Dict[str, Any]] = None
     agent_executions: List[AgentExecutionRecord] = field(default_factory=list)
 
     def to_contract_dict(self) -> Dict[str, Any]:
@@ -328,6 +331,10 @@ class VerificationReportOutput:
             payload["videoMetadata"] = self.video_metadata
         if self.metric_scores:
             payload["metricScores"] = self.metric_scores
+        if self.extracted_frames:
+            payload["extractedFrames"] = self.extracted_frames
+        if self.forensic_details:
+            payload["forensicDetails"] = self.forensic_details
         return payload
 
 

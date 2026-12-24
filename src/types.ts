@@ -120,6 +120,52 @@ export interface VideoMetricScores {
   aiLikelihood?: number;
 }
 
+export interface ExtractedFrameForensic {
+  frameIndex: number;
+  label: string;
+  timestampSeconds?: number | null;
+  timestampLabel?: string;
+  imageUrl: string;
+  source?: string;
+  status: 'authentic' | 'suspicious' | 'synthetic' | 'inspected';
+  region?: string;
+  observation?: string;
+}
+
+export interface VideoForensicDetails {
+  visual?: {
+    inspected: boolean;
+    mediaStyle: string;
+    score?: number | null;
+    facialAndMotionNotes?: string;
+    renderingAndLightingNotes?: string;
+    inconsistenciesDetected?: string[];
+  };
+  aiDetection?: {
+    inspected: boolean;
+    classificationCategory: string;
+    manipulationClassification: string;
+    aiLikelihoodScore?: number | null;
+    nonAiIndicators?: string[];
+    distinctionExplanation?: string;
+  };
+  audio?: {
+    inspected: boolean;
+    speechPresent: boolean;
+    voiceClassification: string;
+    score?: number | null;
+    syntheticVoiceIndicators?: string[];
+  };
+  avConsistency?: {
+    inspected: boolean;
+    syncAssessment: string;
+    score?: number | null;
+    lipSyncNotes?: string;
+    temporalConsistencyNotes?: string;
+    mismatchesDetected?: string[];
+  };
+}
+
 export interface Investigation {
   id: string;
   requestId?: string;
@@ -152,6 +198,8 @@ export interface Investigation {
   finalExplanation?: string;
   videoMetadata?: VideoMetadata;
   metricScores?: VideoMetricScores;
+  extractedFrames?: ExtractedFrameForensic[];
+  forensicDetails?: VideoForensicDetails;
   agentTrace?: AgentTraceEntry[];
 }
 
@@ -187,5 +235,7 @@ export interface AnalysisResponsePayload {
   finalExplanation?: string;
   videoMetadata?: VideoMetadata;
   metricScores?: VideoMetricScores;
+  extractedFrames?: ExtractedFrameForensic[];
+  forensicDetails?: VideoForensicDetails;
   agentTrace?: AgentTraceEntry[];
 }

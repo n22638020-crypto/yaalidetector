@@ -54,6 +54,7 @@ def main() -> int:
             "statusCode": exc.status_code,
             "errorCode": exc.error_code,
             "requiresUpload": exc.requires_upload,
+            "errorDetail": exc.error_detail,
             "agentExecutions": [rec.to_contract_dict() for rec in exc.executions],
         }
         if stream_events:

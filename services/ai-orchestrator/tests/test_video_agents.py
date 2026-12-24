@@ -18,9 +18,12 @@ from app.services.video_ingestion import (
     VIDEO_ACCESS_UNAVAILABLE_MESSAGE,
     VideoAccessUnavailableError,
     VideoIngestionArtifact,
+    _extract_public_video_stream_urls,
+    _normalize_cloud_video_url,
     acquire_uploaded_video_evidence,
     is_video_submission,
     parse_youtube_url,
+    retrieve_social_video_evidence,
 )
 
 
@@ -76,12 +79,105 @@ class VideoForensicsPipelineTests(unittest.TestCase):
         self.assertFalse(reel.is_youtube)
         self.assertEqual(reel.platform, "Instagram")
         self.assertEqual(reel.video_id, "C8example123")
+        self.assertEqual(reel.canonical_url, "https://www.instagram.com/reel/C8example123/")
         self.assertTrue(is_video_submission("url", "https://www.instagram.com/reel/C8example123/", "", ""))
+
+        bare_reel = parse_youtube_url("instagram.com/reels/C8bare456/")
+        self.assertTrue(bare_reel.is_valid_url)
+        self.assertEqual(bare_reel.platform, "Instagram")
+        self.assertEqual(bare_reel.video_id, "C8bare456")
+        self.assertEqual(bare_reel.canonical_url, "https://www.instagram.com/reel/C8bare456/")
+        self.assertTrue(is_video_submission("url", "instagram.com/reels/C8bare456/", "", ""))
+
+        share_reel = parse_youtube_url("https://www.instagram.com/share/reel/BAL123xyz/")
+        self.assertTrue(share_reel.is_valid_url)
+        self.assertEqual(share_reel.platform, "Instagram")
+        self.assertEqual(share_reel.video_id, "BAL123xyz")
 
         tiktok = parse_youtube_url("https://www.tiktok.com/@creator/video/7345678901234567890")
         self.assertTrue(tiktok.is_valid_url)
         self.assertEqual(tiktok.platform, "TikTok")
         self.assertTrue(is_video_submission("url", "https://www.tiktok.com/@creator/video/7345678901234567890", "", ""))
+
+        universal_cases = [
+            ("https://vimeo.com/123456789", "Vimeo"),
+            ("m.vimeo.com/123456789", "Vimeo"),
+            ("reels.instagram.com/reel/Abc123/", "Instagram"),
+            ("fb.com/reel/123456789", "Facebook"),
+            ("ig.me/reel/123456789", "Instagram"),
+            ("in.pinterest.com/pin/123456789/", "Pinterest"),
+            ("app.loom.com/share/abcdef1234", "Loom"),
+            ("Check this reel https://www.instagram.com/reel/C8share99/", "Instagram"),
+            ("https://www.snapchat.com/spotlight/W7_EDlXWTBiXAEEniNoMPwAAY", "Snapchat"),
+            ("https://clips.twitch.tv/FunClipExample", "Twitch"),
+            ("streamable.com/abc123", "Streamable"),
+            ("https://www.linkedin.com/posts/user_video-activity-123456", "LinkedIn"),
+            ("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWx/view", "Google Drive"),
+            ("https://www.dropbox.com/s/abcdef123456/demo.mp4?dl=0", "Dropbox"),
+            ("cdn.example.com/media/clip.mp4", "Direct Video"),
+            ("cdn.example.com/live/master.m3u8", "Direct Video"),
+            ("https://cdn.example.com/video.webm", "Direct Video"),
+        ]
+        for raw_url, expected_platform in universal_cases:
+            parsed = parse_youtube_url(raw_url)
+            self.assertTrue(parsed.is_valid_url, f"Should be valid: {raw_url}")
+            self.assertEqual(parsed.platform, expected_platform, f"Unexpected platform for {raw_url}")
+            self.assertTrue(is_video_submission("url", raw_url, "", ""), f"Should route to video: {raw_url}")
+
+    def test_cloud_video_url_normalization(self):
+        self.assertEqual(
+            _normalize_cloud_video_url("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWx/view?usp=sharing"),
+            "https://drive.google.com/uc?export=download&id=1AbCdEfGhIjKlMnOpQrStUvWx",
+        )
+        self.assertEqual(
+            _normalize_cloud_video_url("https://drive.google.com/open?id=1AbCdEfGhIjKlMnOpQrStUvWx"),
+            "https://drive.google.com/uc?export=download&id=1AbCdEfGhIjKlMnOpQrStUvWx",
+        )
+        dropbox_norm = _normalize_cloud_video_url("https://www.dropbox.com/s/abcdef123456/demo.mp4?dl=0")
+        self.assertIn("dl=1", dropbox_norm)
+        self.assertNotIn("dl=0", dropbox_norm)
+
+    def test_extract_public_video_stream_urls_from_escaped_json_and_html5(self):
+        sample_html = r'''
+        <html>
+          <head>
+            <meta property="og:image" content="https://cdn.example.com/poster.jpg" />
+            <meta property="og:video:secure_url" content="https://cdn.example.com/embed/player.html" />
+          </head>
+          <body>
+            <video src="/media/relative_clip.mp4"></video>
+            <video><source src="https://cdn.example.com/live/stream.m3u8" type="application/x-mpegURL" /></video>
+            <script>
+              const ig = "{\"video_url\":\"https:\\/\\/scontent.cdninstagram.com\\/v\\/t50.mp4?a=1\\u0026b=2\"}";
+              const fb = {"browser_native_hd_url":"https:\/\/video.fbcdn.net\/v\/hd_clip.mp4?oh=abc\u0026oe=123"};
+              const rd = {"fallback_url": "https://v.redd.it/sample/DASH_720.mp4?source=fallback"};
+              const bad = {"video_url": "https://cdn.example.com/thumb.png"};
+            </script>
+          </body>
+        </html>
+        '''
+        urls = _extract_public_video_stream_urls(sample_html, base_url="https://example.org/watch/123")
+        self.assertIn("https://example.org/media/relative_clip.mp4", urls)
+        self.assertIn("https://cdn.example.com/live/stream.m3u8", urls)
+        self.assertIn("https://scontent.cdninstagram.com/v/t50.mp4?a=1&b=2", urls)
+        self.assertIn("https://video.fbcdn.net/v/hd_clip.mp4?oh=abc&oe=123", urls)
+        self.assertIn("https://v.redd.it/sample/DASH_720.mp4?source=fallback", urls)
+        self.assertTrue(all(not u.endswith((".html", ".jpg", ".png")) for u in urls))
+
+    def test_retrieve_social_video_evidence_raises_honestly_when_no_stream_exposed(self):
+        parsed = parse_youtube_url("https://www.instagram.com/reel/C8restricted123/")
+        with patch("app.services.video_ingestion._is_safe_public_url", return_value=True), patch(
+            "app.services.video_ingestion._http_get_bytes",
+            return_value=(200, b"<html><head><title>Login &bull; Instagram</title></head></html>", "text/html"),
+        ), patch(
+            "app.services.video_ingestion._fetch_public_oembed",
+            return_value={},
+        ):
+            with self.assertRaises(VideoAccessUnavailableError) as ctx:
+                retrieve_social_video_evidence(parsed)
+        self.assertEqual(str(ctx.exception), VIDEO_ACCESS_UNAVAILABLE_MESSAGE)
+        self.assertEqual(ctx.exception.error_code, "VIDEO_ACCESS_UNAVAILABLE")
+        self.assertTrue(ctx.exception.requires_upload)
 
     def test_inaccessible_instagram_reel_raises_upload_prompt_instead_of_uncertain(self):
         fake_client = FakeSequenceGeminiClient([])
@@ -286,6 +382,8 @@ class VideoForensicsPipelineTests(unittest.TestCase):
         artifact = acquire_uploaded_video_evidence("reel_upload.mp4", "video/mp4", b64_video)
         self.assertTrue(artifact.accessible)
         self.assertGreaterEqual(len(artifact.frames), 2)
+        self.assertIsNotNone(artifact.frames[0].timestamp_seconds)
+        self.assertTrue(artifact.frames[0].timestamp_label)
         self.assertTrue(artifact.audio_accessible)
         self.assertIsNotNone(artifact.audio_base64)
         self.assertTrue(artifact.thumbnail_url.startswith("data:image/jpeg;base64,"))
@@ -298,6 +396,26 @@ class VideoForensicsPipelineTests(unittest.TestCase):
                 "rendering_and_lighting_notes": "Background camera sensor noise mismatches smooth inner face mask.",
                 "visual_authenticity_score": 28,
                 "inconsistencies_detected": ["Jawline face-swap blending seam"],
+                "frame_assessments": [
+                    {
+                        "frame_index": 1,
+                        "status": "authentic",
+                        "region": "background",
+                        "observation": "Camera grain and background geometry appear consistent.",
+                    },
+                    {
+                        "frame_index": 2,
+                        "status": "synthetic",
+                        "region": "face",
+                        "observation": "Visible blending seam along jawline boundary.",
+                    },
+                    {
+                        "frame_index": 99,
+                        "status": "synthetic",
+                        "region": "invalid",
+                        "observation": "Out-of-bounds index must be discarded.",
+                    },
+                ],
                 "limitations": [],
                 "agent_summary": "Visual face-swap manipulation markers detected.",
             },
@@ -370,6 +488,23 @@ class VideoForensicsPipelineTests(unittest.TestCase):
         self.assertTrue(report.thumbnail_url.startswith("data:image/jpeg;base64,"))
         self.assertTrue(any("AI-manipulated" in item for item in report.ai_indicators))
         self.assertEqual(len(report.agent_summaries), 7)
+
+        contract = report.to_contract_dict()
+        self.assertIn("extractedFrames", contract)
+        self.assertEqual(len(contract["extractedFrames"]), len(artifact.frames))
+        self.assertEqual(contract["extractedFrames"][0]["status"], "authentic")
+        self.assertEqual(contract["extractedFrames"][1]["status"], "synthetic")
+        self.assertEqual(contract["extractedFrames"][1]["region"], "face")
+        self.assertEqual(contract["extractedFrames"][1]["timestampLabel"], artifact.frames[1].timestamp_label)
+        self.assertTrue(all(f["frameIndex"] != 99 for f in contract["extractedFrames"]))
+        if len(contract["extractedFrames"]) >= 3:
+            self.assertEqual(contract["extractedFrames"][2]["status"], "inspected")
+
+        self.assertIn("forensicDetails", contract)
+        self.assertEqual(contract["forensicDetails"]["aiDetection"]["manipulationClassification"], "ai_manipulated")
+        self.assertIn("lipSyncNotes", contract["forensicDetails"]["avConsistency"])
+        self.assertIn("voiceClassification", contract["forensicDetails"]["audio"])
+        self.assertIn("facialAndMotionNotes", contract["forensicDetails"]["visual"])
 
 
 if __name__ == "__main__":

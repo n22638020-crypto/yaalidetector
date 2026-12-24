@@ -278,6 +278,62 @@ class FinalVerdictAgent(BaseVerificationAgent[VerdictPipelineInput, Verification
             else "Automated multimodal forensics reflects the accessible video frames and audio stream."
         )
 
+        assessment_by_idx: Dict[int, Dict[str, Any]] = {
+            int(a["frameIndex"]): a
+            for a in (vis.frame_assessments or [])
+            if isinstance(a, dict) and isinstance(a.get("frameIndex"), int)
+        }
+        extracted_frames_out: List[Dict[str, Any]] = []
+        for idx, frame in enumerate(agent_input.artifact.frames[:6], start=1):
+            matched = assessment_by_idx.get(idx) or {}
+            extracted_frames_out.append(
+                {
+                    "frameIndex": idx,
+                    "label": frame.label,
+                    "timestampSeconds": frame.timestamp_seconds,
+                    "timestampLabel": frame.timestamp_label,
+                    "imageUrl": f"data:{frame.mime_type};base64,{frame.data_base64}",
+                    "source": frame.source,
+                    "status": str(matched.get("status") or "inspected"),
+                    "region": str(matched.get("region") or ""),
+                    "observation": str(matched.get("observation") or ""),
+                }
+            )
+
+        forensic_details = {
+            "visual": {
+                "inspected": vis.visual_inspected,
+                "mediaStyle": vis.media_style,
+                "score": vis.visual_authenticity_score if vis.visual_inspected else None,
+                "facialAndMotionNotes": vis.facial_and_motion_notes,
+                "renderingAndLightingNotes": vis.rendering_and_lighting_notes,
+                "inconsistenciesDetected": list(vis.inconsistencies_detected),
+            },
+            "aiDetection": {
+                "inspected": ai.ai_inspection_completed,
+                "classificationCategory": ai.classification_category,
+                "manipulationClassification": ai.manipulation_classification,
+                "aiLikelihoodScore": ai.ai_likelihood_score if ai.ai_inspection_completed else None,
+                "nonAiIndicators": list(ai.non_ai_indicators),
+                "distinctionExplanation": ai.distinction_explanation,
+            },
+            "audio": {
+                "inspected": aud.audio_inspected,
+                "speechPresent": aud.speech_present,
+                "voiceClassification": aud.voice_classification,
+                "score": aud.audio_authenticity_score if aud.audio_inspected else None,
+                "syntheticVoiceIndicators": list(aud.synthetic_voice_indicators),
+            },
+            "avConsistency": {
+                "inspected": av.consistency_inspected,
+                "syncAssessment": av.sync_assessment,
+                "score": av.consistency_score if av.consistency_inspected else None,
+                "lipSyncNotes": av.lip_sync_notes,
+                "temporalConsistencyNotes": av.temporal_consistency_notes,
+                "mismatchesDetected": list(av.mismatches_detected),
+            },
+        }
+
         return VerificationReportOutput(
             title=vi.title or "Video Authenticity Report",
             subtitle=subtitle,
@@ -301,6 +357,8 @@ class FinalVerdictAgent(BaseVerificationAgent[VerdictPipelineInput, Verification
             final_explanation=final_explanation,
             video_metadata=agent_input.artifact.to_metadata_dict(),
             metric_scores=metric_scores,
+            extracted_frames=extracted_frames_out,
+            forensic_details=forensic_details,
         )
 
     def run_once(self, agent_input: VerdictPipelineInput) -> VerificationReportOutput:

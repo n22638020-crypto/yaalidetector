@@ -5,7 +5,9 @@ import {
   filterInvestigations,
   getUserInitials,
   isValidHttpUrl,
+  looksLikeVideoUrl,
   mergeUserProfile,
+  normalizeSubmittedUrl,
   normalizeVerdict,
   parseAnalysisJson,
   validateAuthForm,
@@ -53,6 +55,25 @@ test('validateAuthForm accepts valid signup and signin payloads', () => {
     mode: 'signin',
   });
   assert.equal(signin.valid, true);
+
+  const signinShortPassword = validateAuthForm({
+    fullName: '',
+    email: 'jordan@truthlens.ai',
+    password: 'short',
+    agreedToTerms: false,
+    mode: 'signin',
+  });
+  assert.equal(signinShortPassword.valid, true);
+
+  const signinEmptyPassword = validateAuthForm({
+    fullName: '',
+    email: 'jordan@truthlens.ai',
+    password: '',
+    agreedToTerms: false,
+    mode: 'signin',
+  });
+  assert.equal(signinEmptyPassword.valid, false);
+  assert.equal(signinEmptyPassword.errors.password, 'Please enter your password.');
 });
 
 test('getUserInitials handles single and multi-word names', () => {
@@ -66,6 +87,72 @@ test('isValidHttpUrl validates http and https links only', () => {
   assert.equal(isValidHttpUrl('http://example.com/news'), true);
   assert.equal(isValidHttpUrl('javascript:alert(1)'), false);
   assert.equal(isValidHttpUrl('not a url'), false);
+});
+
+test('normalizeSubmittedUrl and looksLikeVideoUrl accept universal video, social, cloud, and stream links safely', () => {
+  assert.equal(
+    normalizeSubmittedUrl('instagram.com/reel/C8example123/'),
+    'https://instagram.com/reel/C8example123/'
+  );
+  assert.equal(
+    normalizeSubmittedUrl('www.instagram.com/share/reel/abc123/'),
+    'https://www.instagram.com/share/reel/abc123/'
+  );
+  assert.equal(
+    normalizeSubmittedUrl('youtu.be/aqz-KE-bpKQ'),
+    'https://youtu.be/aqz-KE-bpKQ'
+  );
+  assert.equal(
+    normalizeSubmittedUrl('cdn.example.com/live/clip.m3u8'),
+    'https://cdn.example.com/live/clip.m3u8'
+  );
+  assert.equal(
+    normalizeSubmittedUrl('example.com/uploads/video.mp4'),
+    'https://example.com/uploads/video.mp4'
+  );
+  assert.equal(
+    normalizeSubmittedUrl('reels.instagram.com/reel/Abc123/'),
+    'https://reels.instagram.com/reel/Abc123/'
+  );
+  assert.equal(
+    normalizeSubmittedUrl('Watch this reel! https://www.instagram.com/reel/XYZ/?igsh=abc.'),
+    'https://www.instagram.com/reel/XYZ/?igsh=abc'
+  );
+  assert.equal(
+    normalizeSubmittedUrl('news.example.org/video/story-1'),
+    'https://news.example.org/video/story-1'
+  );
+  assert.equal(normalizeSubmittedUrl('javascript:alert(1)'), 'javascript:alert(1)');
+  assert.equal(normalizeSubmittedUrl('viral earthquake video claim'), 'viral earthquake video claim');
+
+  const accepted = [
+    'instagram.com/reel/C8example123/',
+    'reels.instagram.com/reel/Abc123/',
+    'l.instagram.com/?u=https%3A%2F%2Fexample.com',
+    'https://www.instagram.com/share/reel/abc123/',
+    'fb.com/reel/123456',
+    'ig.me/reel/123456',
+    'in.pinterest.com/pin/123456/',
+    'app.loom.com/share/abcdef',
+    'youtu.be/aqz-KE-bpKQ',
+    'https://www.snapchat.com/spotlight/W7_EDlXWTBiXAEEniNoMPwAAY',
+    'https://www.linkedin.com/posts/user_video-activity-123456',
+    'https://clips.twitch.tv/FunClipExample',
+    'streamable.com/abc123',
+    'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWx/view',
+    'https://www.dropbox.com/s/abcdef123456/demo.mp4?dl=0',
+    'https://pin.it/1a2b3c4d',
+    'cdn.example.com/clip.m3u8',
+    'example.com/video.mp4',
+    'Check out this video https://www.tiktok.com/@creator/video/7106594312292453675',
+  ];
+  for (const sample of accepted) {
+    assert.equal(looksLikeVideoUrl(sample), true, `Expected video URL to be accepted: ${sample}`);
+  }
+
+  assert.equal(looksLikeVideoUrl('viral earthquake video claim'), false);
+  assert.equal(looksLikeVideoUrl('javascript:alert(1)'), false);
+  assert.equal(looksLikeVideoUrl('https://www.reuters.com/world/some-text-article/'), false);
 });
 
 test('validateSearchQuery rejects blank/oversized queries and trims valid input', () => {

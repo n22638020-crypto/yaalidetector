@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -18,7 +18,11 @@ import {
   runForensicAnalysisStream,
   type AgentProgressEvent,
 } from '../services/apiClient';
-import { isValidHttpUrl } from '../utils/truthlens';
+import {
+  isValidHttpUrl,
+  looksLikeVideoUrl,
+  normalizeSubmittedUrl,
+} from '../utils/truthlens';
 import {
   InvestigationProcessView,
   type AgentProcessStep,
@@ -26,6 +30,9 @@ import {
 
 interface NewInvestigationViewProps {
   initialMode?: 'url' | 'upload';
+  initialUrl?: string;
+  autoStartKey?: number;
+  onConsumeQueuedUrl?: () => void;
   toolFocus?: string;
   onAnalysisComplete: (
     investigation: Investigation,
@@ -156,34 +163,19 @@ function looksLikeVideoSubmission(urlOrClaim: string, file?: File | null): boole
       /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(file.name)
     );
   }
-  const lower = urlOrClaim.trim().toLowerCase();
-  return (
-    lower.includes('youtube.com/') ||
-    lower.includes('youtu.be/') ||
-    lower.includes('youtube-nocookie.com/') ||
-    lower.includes('instagram.com/') ||
-    lower.includes('instagr.am/') ||
-    lower.includes('tiktok.com/') ||
-    lower.includes('vimeo.com/') ||
-    lower.includes('facebook.com/') ||
-    lower.includes('fb.watch/') ||
-    lower.includes('x.com/') ||
-    lower.includes('twitter.com/') ||
-    lower.includes('threads.net/') ||
-    lower.includes('reddit.com/') ||
-    lower.includes('v.redd.it/') ||
-    lower.includes('dailymotion.com/') ||
-    /\.(mp4|mov|webm|mkv|m4v|avi)(\?|$)/i.test(lower)
-  );
+  return looksLikeVideoUrl(urlOrClaim);
 }
 
 export const NewInvestigationView: React.FC<NewInvestigationViewProps> = ({
   initialMode = 'url',
+  initialUrl = '',
+  autoStartKey = 0,
+  onConsumeQueuedUrl,
   toolFocus,
   onAnalysisComplete,
 }) => {
   const [activeTab, setActiveTab] = useState<'url' | 'upload'>(initialMode);
-  const [urlInput, setUrlInput] = useState('');
+  const [urlInput, setUrlInput] = useState(initialUrl);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [filePreviewUrl, setFilePreviewUrl] = useState<string | undefined>(undefined);
   const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | undefined>(undefined);
@@ -191,6 +183,7 @@ export const NewInvestigationView: React.FC<NewInvestigationViewProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorDetail, setErrorDetail] = useState<string | null>(null);
   const [requiresUploadFallback, setRequiresUploadFallback] = useState(false);
   const [agentSteps, setAgentSteps] = useState<AgentProcessStep[]>(INITIAL_CLAIM_STEPS);
   const [viewStage, setViewStage] = useState<'input' | 'process'>('input');
@@ -208,6 +201,28 @@ export const NewInvestigationView: React.FC<NewInvestigationViewProps> = ({
 
   const urlInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const lastAutoStartKeyRef = useRef<number>(0);
+
+  useEffect(() => {
+    setActiveTab(initialMode);
+    if (initialMode === 'upload') {
+      setErrorMessage(null);
+      setRequiresUploadFallback(false);
+      setViewStage('input');
+    }
+  }, [initialMode]);
+
+  useEffect(() => {
+    if (!autoStartKey || autoStartKey === lastAutoStartKeyRef.current) return;
+    if (!initialUrl.trim()) return;
+    lastAutoStartKeyRef.current = autoStartKey;
+    const normalized = normalizeSubmittedUrl(initialUrl);
+    onConsumeQueuedUrl?.();
+    setActiveTab('url');
+    setUrlInput(normalized);
+    void runUrlAnalysis(normalized);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoStartKey, initialUrl]);
 
   const resetAgentProcess = (
     targetLabel: string,
@@ -218,6 +233,7 @@ export const NewInvestigationView: React.FC<NewInvestigationViewProps> = ({
     setAgentSteps(template.map((s) => ({ ...s })));
     setLiveThumbnailUrl(subMode === 'upload' ? filePreviewUrl : undefined);
     setRequiresUploadFallback(false);
+    setErrorDetail(null);
     setCompletedInvestigation(null);
     setLastTargetLabel(targetLabel);
     setLastSubmissionMode(subMode);
@@ -316,37 +332,45 @@ export const NewInvestigationView: React.FC<NewInvestigationViewProps> = ({
       reader.readAsDataURL(file);
     });
 
-  const handleAnalyzeUrl = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const trimmed = urlInput.trim();
+  const runUrlAnalysis = async (rawTarget: string) => {
+    const trimmed = rawTarget.trim();
     if (!trimmed) {
       setErrorMessage('Please paste a video or article URL (or a claim) to analyze.');
       return;
     }
 
-    const looksLikeUrl = trimmed.includes('.') && !trimmed.includes(' ');
-    if (looksLikeUrl && !isValidHttpUrl(trimmed) && !trimmed.startsWith('http')) {
+    const normalized = normalizeSubmittedUrl(trimmed);
+    const isUrl = isValidHttpUrl(normalized);
+    const looksLikeUrl =
+      trimmed.includes('.') &&
+      !trimmed.includes(' ') &&
+      /^[a-zA-Z0-9][a-zA-Z0-9.-]*\.[a-zA-Z]{2,}/.test(trimmed);
+
+    if (looksLikeUrl && !isUrl) {
       setErrorMessage('Please enter a valid http:// or https:// URL.');
       return;
     }
 
-    const isUrl = isValidHttpUrl(trimmed);
-    const isVideo = isUrl && looksLikeVideoSubmission(trimmed);
+    if (normalized !== urlInput) {
+      setUrlInput(normalized);
+    }
+
+    const isVideo = isUrl && looksLikeVideoSubmission(normalized);
     setErrorMessage(null);
-    resetAgentProcess(trimmed, isUrl ? 'url' : 'claim', isVideo);
+    resetAgentProcess(normalized, isUrl ? 'url' : 'claim', isVideo);
     setLoading(true);
     try {
       const investigation = await runForensicAnalysisStream(
         {
           mode: isUrl ? 'url' : 'claim',
-          url: isUrl ? trimmed : undefined,
-          claim: isUrl ? undefined : trimmed,
+          url: isUrl ? normalized : undefined,
+          claim: isUrl ? undefined : normalized,
           toolFocus,
         },
         applyAgentProgress
       );
       const meta = {
-        sourceUrl: isUrl ? trimmed : undefined,
+        sourceUrl: isUrl ? normalized : undefined,
         thumbnailUrl: investigation.thumbnailUrl || liveThumbnailUrl,
       };
       setCompletedInvestigation({ investigation, meta });
@@ -355,18 +379,25 @@ export const NewInvestigationView: React.FC<NewInvestigationViewProps> = ({
       const apiErr = err as Error & {
         errorCode?: string;
         requiresUpload?: boolean;
+        errorDetail?: string;
       };
       const needsUpload =
         Boolean(apiErr?.requiresUpload) ||
         apiErr?.errorCode === 'VIDEO_ACCESS_UNAVAILABLE' ||
         (err instanceof Error && err.message.includes('Video access unavailable'));
       setRequiresUploadFallback(needsUpload);
+      setErrorDetail(apiErr?.errorDetail || null);
       setErrorMessage(
         err instanceof Error ? err.message : 'Unable to complete AI analysis.'
       );
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleAnalyzeUrl = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    await runUrlAnalysis(urlInput);
   };
 
   const handleAnalyzeFile = async () => {
@@ -431,14 +462,17 @@ export const NewInvestigationView: React.FC<NewInvestigationViewProps> = ({
         steps={agentSteps}
         loading={loading}
         errorMessage={errorMessage}
+        errorDetail={errorDetail}
         hasCompletedReport={Boolean(completedInvestigation)}
         onBackToInput={() => {
           setErrorMessage(null);
+          setErrorDetail(null);
           setRequiresUploadFallback(false);
           setViewStage('input');
         }}
         onUploadVideo={() => {
           setErrorMessage(null);
+          setErrorDetail(null);
           setRequiresUploadFallback(false);
           setViewStage('input');
           setActiveTab('upload');
@@ -633,7 +667,7 @@ export const NewInvestigationView: React.FC<NewInvestigationViewProps> = ({
               {loading && activeTab === 'url' ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Analyzing ({completedCount}/7)...</span>
+                  <span>Analyzing ({completedCount}/{agentSteps.length})...</span>
                 </>
               ) : (
                 <>
@@ -681,7 +715,7 @@ export const NewInvestigationView: React.FC<NewInvestigationViewProps> = ({
                 {loading && activeTab === 'upload' ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Analyzing ({completedCount}/7)...</span>
+                    <span>Analyzing ({completedCount}/{agentSteps.length})...</span>
                   </>
                 ) : (
                   <>

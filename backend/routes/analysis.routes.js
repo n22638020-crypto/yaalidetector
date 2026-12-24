@@ -15,18 +15,39 @@ import { validateWithSecurityService } from '../services/securityPolicyEngine.js
 const router = express.Router();
 
 function formatAnalysisError(err) {
-  const status = err?.statusCode && Number.isInteger(err.statusCode) ? err.statusCode : 500;
   const rawMessage = err instanceof Error ? err.message : 'Verification request failed.';
+  const errorCode = typeof err?.errorCode === 'string' ? err.errorCode : '';
+  const requiresUpload = Boolean(
+    err?.requiresUpload ||
+      errorCode === 'VIDEO_ACCESS_UNAVAILABLE' ||
+      rawMessage.includes('Video access unavailable')
+  );
+  const status =
+    err?.statusCode && Number.isInteger(err.statusCode)
+      ? err.statusCode
+      : requiresUpload
+        ? 422
+        : 500;
   const friendlyMessage =
     status === 429 || rawMessage.includes('HTTP 429') || rawMessage.toLowerCase().includes('quota')
       ? 'AI verification service is temporarily rate-limited. Please wait a few seconds and try again.'
       : rawMessage;
+  const errorDetail = typeof err?.errorDetail === 'string' ? err.errorDetail : '';
   return {
     status,
     friendlyMessage,
-    errorCode: err?.errorCode || '',
-    requiresUpload: Boolean(err?.requiresUpload),
+    errorCode: errorCode || (requiresUpload ? 'VIDEO_ACCESS_UNAVAILABLE' : ''),
+    requiresUpload,
+    errorDetail,
   };
+}
+
+function logAnalysisFailure(label, err, info) {
+  if (info.errorCode === 'VIDEO_ACCESS_UNAVAILABLE' || info.requiresUpload) {
+    console.info(`${label} (${info.status} ${info.errorCode || 'UPLOAD_REQUIRED'}): ${info.friendlyMessage}`);
+    return;
+  }
+  console.error(`${label}:`, err);
 }
 
 async function authorizeAndValidateRequest(req) {
@@ -105,12 +126,13 @@ router.post('/', requireAuth, analysisRateLimiter, async (req, res) => {
     );
     res.status(201).json(investigation);
   } catch (err) {
-    console.error('Yaali Detector /api/v1/analysis error:', err);
-    const { status, friendlyMessage, errorCode, requiresUpload } = formatAnalysisError(err);
-    res.status(status).json({
-      error: friendlyMessage,
-      ...(errorCode ? { errorCode } : {}),
-      ...(requiresUpload ? { requiresUpload } : {}),
+    const info = formatAnalysisError(err);
+    logAnalysisFailure('Yaali Detector /api/v1/analysis', err, info);
+    res.status(info.status).json({
+      error: info.friendlyMessage,
+      ...(info.errorCode ? { errorCode: info.errorCode } : {}),
+      ...(info.requiresUpload ? { requiresUpload: info.requiresUpload } : {}),
+      ...(info.errorDetail ? { errorDetail: info.errorDetail } : {}),
     });
   }
 });
@@ -153,24 +175,25 @@ router.post('/stream', requireAuth, analysisRateLimiter, async (req, res) => {
       sendSse('complete', investigation);
       res.end();
     } catch (err) {
-      console.error('Yaali Detector /api/v1/analysis/stream error:', err);
-      const { status, friendlyMessage, errorCode, requiresUpload } = formatAnalysisError(err);
+      const info = formatAnalysisError(err);
+      logAnalysisFailure('Yaali Detector /api/v1/analysis/stream', err, info);
       sendSse('error', {
-        error: friendlyMessage,
-        statusCode: status,
-        ...(errorCode ? { errorCode } : {}),
-        ...(requiresUpload ? { requiresUpload } : {}),
+        error: info.friendlyMessage,
+        statusCode: info.status,
+        ...(info.errorCode ? { errorCode: info.errorCode } : {}),
+        ...(info.requiresUpload ? { requiresUpload: info.requiresUpload } : {}),
+        ...(info.errorDetail ? { errorDetail: info.errorDetail } : {}),
       });
       res.end();
     }
   } catch (err) {
-    console.error('Yaali Detector /api/v1/analysis/stream outer error:', err);
-    const { status, friendlyMessage, errorCode, requiresUpload } = formatAnalysisError(err);
+    const info = formatAnalysisError(err);
+    logAnalysisFailure('Yaali Detector /api/v1/analysis/stream outer', err, info);
     if (!res.headersSent) {
-      res.status(status).json({
-        error: friendlyMessage,
-        ...(errorCode ? { errorCode } : {}),
-        ...(requiresUpload ? { requiresUpload } : {}),
+      res.status(info.status).json({
+        error: info.friendlyMessage,
+        ...(info.errorCode ? { errorCode: info.errorCode } : {}),
+        ...(info.requiresUpload ? { requiresUpload: info.requiresUpload } : {}),
       });
     } else if (!res.writableEnded) {
       res.end();

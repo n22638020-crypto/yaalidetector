@@ -12,6 +12,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Upload,
   User as UserIcon,
   X,
 } from 'lucide-react';
@@ -33,6 +34,8 @@ interface AppShellProps {
   onClearSearchError: () => void;
   searchLoading?: boolean;
   searchError?: string | null;
+  searchRequiresUpload?: boolean;
+  onUploadVideoFromSearch?: () => void;
   activities: ActivityItem[];
   unreadCount: number;
   onClearNotifications: () => void;
@@ -52,6 +55,8 @@ export const AppShell: React.FC<AppShellProps> = ({
   onClearSearchError,
   searchLoading = false,
   searchError = null,
+  searchRequiresUpload = false,
+  onUploadVideoFromSearch,
   activities,
   unreadCount,
   onClearNotifications,
@@ -193,16 +198,28 @@ export const AppShell: React.FC<AppShellProps> = ({
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                  <span className="truncate">{searchError}</span>
+                  <span className="break-words">{searchError}</span>
                 </div>
-                <button
-                  type="button"
-                  onClick={onClearSearchError}
-                  aria-label="Dismiss search error"
-                  className="p-0.5 text-rose-300 hover:text-white shrink-0 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {searchRequiresUpload && onUploadVideoFromSearch && (
+                    <button
+                      type="button"
+                      onClick={onUploadVideoFromSearch}
+                      className="tl-btn-cyan h-7 px-2.5 rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    >
+                      <Upload className="w-3 h-3" />
+                      <span>Upload Video</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onClearSearchError}
+                    aria-label="Dismiss search error"
+                    className="p-0.5 text-rose-300 hover:text-white shrink-0 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             )}
           </form>
@@ -458,20 +475,35 @@ export const AppShell: React.FC<AppShellProps> = ({
                   {searchError && (
                     <div
                       role="alert"
-                      className="rounded-xl border border-rose-500/45 bg-[#190A14]/95 px-2.5 py-2 flex items-center justify-between gap-2 text-xs text-rose-200"
+                      className="rounded-xl border border-rose-500/45 bg-[#190A14]/95 px-2.5 py-2 space-y-2 text-xs text-rose-200"
                     >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                        <span className="break-words">{searchError}</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                          <span className="break-words">{searchError}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={onClearSearchError}
+                          aria-label="Dismiss mobile search error"
+                          className="p-0.5 text-rose-300 hover:text-white shrink-0 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={onClearSearchError}
-                        aria-label="Dismiss mobile search error"
-                        className="p-0.5 text-rose-300 hover:text-white shrink-0 cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
+                      {searchRequiresUpload && onUploadVideoFromSearch && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onUploadVideoFromSearch();
+                            setMobileMenuOpen(false);
+                          }}
+                          className="tl-btn-cyan w-full h-8 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>Upload Video File</span>
+                        </button>
+                      )}
                     </div>
                   )}
                 </form>

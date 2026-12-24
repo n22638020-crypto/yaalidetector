@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
@@ -26,7 +26,7 @@ interface AuthScreenProps {
   onCompleteAuth: (payload: {
     user: UserProfile;
     mode: 'signup' | 'signin';
-  }) => void;
+  }) => void | Promise<void>;
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({ onCompleteAuth }) => {
@@ -42,6 +42,35 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onCompleteAuth }) => {
   const [submitting, setSubmitting] = useState(false);
   const [legalModal, setLegalModal] = useState<'terms' | 'privacy' | null>(null);
   const [scanPulseActive, setScanPulseActive] = useState(false);
+
+  useEffect(() => {
+    if (!legalModal) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setLegalModal(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [legalModal]);
+
+  const clearFieldError = (
+    field: 'fullName' | 'email' | 'password' | 'agreedToTerms'
+  ) => {
+    setErrors((prev) => {
+      if (!prev[field] && !prev.form) return prev;
+      const next = { ...prev };
+      delete next[field];
+      delete next.form;
+      return next;
+    });
+  };
+
+  const switchMode = (nextMode: 'signup' | 'signin') => {
+    setErrors({});
+    setShowPassword(false);
+    setMode(nextMode);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -72,7 +101,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onCompleteAuth }) => {
               email: email.trim(),
               password,
             });
-      onCompleteAuth({
+      await onCompleteAuth({
         user: authResult.user,
         mode,
       });
@@ -235,23 +264,23 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onCompleteAuth }) => {
             </div>
 
             {/* Bottom 4-Column Stats Bar */}
-            <div className="tl-card rounded-2xl px-4 py-5 grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-cyan-500/20">
-              <div className="flex flex-col items-center justify-center px-3 py-2 text-center">
+            <div className="tl-card rounded-2xl px-4 py-5 grid grid-cols-2 sm:grid-cols-4">
+              <div className="flex flex-col items-center justify-center px-3 py-2.5 sm:py-2 text-center border-r border-b sm:border-b-0 border-cyan-500/20">
                 <ShieldCheck className="w-6 h-6 text-[#00E5FF] mb-1.5" />
                 <div className="text-[22px] font-bold text-white tabular-nums leading-tight">1M+</div>
                 <div className="text-[11.5px] text-[#8FA8C8] mt-0.5">Media Files Analyzed</div>
               </div>
-              <div className="flex flex-col items-center justify-center px-3 py-2 text-center">
+              <div className="flex flex-col items-center justify-center px-3 py-2.5 sm:py-2 text-center border-b sm:border-b-0 sm:border-r border-cyan-500/20">
                 <Users className="w-6 h-6 text-[#00E5FF] mb-1.5" />
                 <div className="text-[22px] font-bold text-white tabular-nums leading-tight">500K+</div>
                 <div className="text-[11.5px] text-[#8FA8C8] mt-0.5">Trusted Users</div>
               </div>
-              <div className="flex flex-col items-center justify-center px-3 py-2 text-center">
+              <div className="flex flex-col items-center justify-center px-3 py-2.5 sm:py-2 text-center border-r border-cyan-500/20">
                 <CheckCircle2 className="w-6 h-6 text-[#00E5FF] mb-1.5" />
                 <div className="text-[22px] font-bold text-white tabular-nums leading-tight">99%</div>
                 <div className="text-[11.5px] text-[#8FA8C8] mt-0.5">Accuracy Rate</div>
               </div>
-              <div className="flex flex-col items-center justify-center px-3 py-2 text-center">
+              <div className="flex flex-col items-center justify-center px-3 py-2.5 sm:py-2 text-center">
                 <Zap className="w-6 h-6 text-[#00E5FF] mb-1.5" />
                 <div className="text-[22px] font-bold text-white tabular-nums leading-tight">24/7</div>
                 <div className="text-[11.5px] text-[#8FA8C8] mt-0.5">Verification Support</div>
@@ -291,14 +320,21 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onCompleteAuth }) => {
                         id="auth-fullname"
                         type="text"
                         value={fullName}
-                        onChange={(e) => setFullName(e.target.value)}
+                        onChange={(e) => {
+                          setFullName(e.target.value);
+                          clearFieldError('fullName');
+                        }}
                         placeholder="Enter your full name"
                         autoComplete="name"
+                        aria-invalid={Boolean(errors.fullName)}
+                        aria-describedby={errors.fullName ? 'auth-fullname-error' : undefined}
                         className="w-full bg-transparent text-sm text-white placeholder:text-[#5F7A99] focus:outline-none"
                       />
                     </div>
                     {errors.fullName && (
-                      <p className="mt-1 text-xs text-rose-400">{errors.fullName}</p>
+                      <p id="auth-fullname-error" className="mt-1 text-xs text-rose-400">
+                        {errors.fullName}
+                      </p>
                     )}
                   </div>
                 )}
@@ -316,14 +352,21 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onCompleteAuth }) => {
                       id="auth-email"
                       type="email"
                       value={email}
-                      onChange={(e) => setEmail(e.target.value)}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        clearFieldError('email');
+                      }}
                       placeholder="you@example.com"
                       autoComplete="email"
+                      aria-invalid={Boolean(errors.email)}
+                      aria-describedby={errors.email ? 'auth-email-error' : undefined}
                       className="w-full bg-transparent text-sm text-white placeholder:text-[#5F7A99] focus:outline-none"
                     />
                   </div>
                   {errors.email && (
-                    <p className="mt-1 text-xs text-rose-400">{errors.email}</p>
+                    <p id="auth-email-error" className="mt-1 text-xs text-rose-400">
+                      {errors.email}
+                    </p>
                   )}
                 </div>
 
@@ -340,11 +383,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onCompleteAuth }) => {
                       id="auth-password"
                       type={showPassword ? 'text' : 'password'}
                       value={password}
-                      onChange={(e) => setPassword(e.target.value)}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        clearFieldError('password');
+                      }}
                       placeholder={
                         mode === 'signup' ? 'Create a strong password' : 'Enter your password'
                       }
                       autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                      aria-invalid={Boolean(errors.password)}
+                      aria-describedby={errors.password ? 'auth-password-error' : undefined}
                       className="w-full bg-transparent text-sm text-white placeholder:text-[#5F7A99] focus:outline-none"
                     />
                     <button
@@ -357,7 +405,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onCompleteAuth }) => {
                     </button>
                   </div>
                   {errors.password && (
-                    <p className="mt-1 text-xs text-rose-400">{errors.password}</p>
+                    <p id="auth-password-error" className="mt-1 text-xs text-rose-400">
+                      {errors.password}
+                    </p>
                   )}
                 </div>
 
@@ -369,7 +419,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onCompleteAuth }) => {
                         role="checkbox"
                         aria-checked={agreedToTerms}
                         aria-label="Agree to Terms of Service and Privacy Policy"
-                        onClick={() => setAgreedToTerms((prev) => !prev)}
+                        onClick={() => {
+                          setAgreedToTerms((prev) => !prev);
+                          clearFieldError('agreedToTerms');
+                        }}
                         className={`mt-0.5 w-4 h-4 rounded flex items-center justify-center border transition-colors shrink-0 ${
                           agreedToTerms
                             ? 'bg-[#00E5FF] border-[#00E5FF] text-[#02101D]'
@@ -420,7 +473,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onCompleteAuth }) => {
                   className="tl-btn-cyan w-full h-11 rounded-xl font-semibold text-[15px] flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60"
                 >
                   {submitting ? (
-                    <span>Preparing workspace...</span>
+                    <span>{mode === 'signup' ? 'Creating account...' : 'Signing in...'}</span>
                   ) : (
                     <>
                       <span>{mode === 'signup' ? 'Create Account' : 'Sign In'}</span>
@@ -483,10 +536,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onCompleteAuth }) => {
                     Already have an account?{' '}
                     <button
                       type="button"
-                      onClick={() => {
-                        setErrors({});
-                        setMode('signin');
-                      }}
+                      onClick={() => switchMode('signin')}
                       className="text-[#00E5FF] font-semibold hover:underline cursor-pointer"
                     >
                       Sign In
@@ -497,10 +547,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onCompleteAuth }) => {
                     Need a Yaali Detector account?{' '}
                     <button
                       type="button"
-                      onClick={() => {
-                        setErrors({});
-                        setMode('signup');
-                      }}
+                      onClick={() => switchMode('signup')}
                       className="text-[#00E5FF] font-semibold hover:underline cursor-pointer"
                     >
                       Create Account
@@ -530,6 +577,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onCompleteAuth }) => {
             role="dialog"
             aria-modal="true"
             aria-label={legalModal === 'terms' ? 'Terms of Service' : 'Privacy Policy'}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                setLegalModal(null);
+              }
+            }}
           >
             <motion.div
               initial={{ opacity: 0, scale: 0.96, y: 10 }}

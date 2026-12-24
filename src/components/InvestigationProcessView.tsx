@@ -38,6 +38,7 @@ interface InvestigationProcessViewProps {
   steps: AgentProcessStep[];
   loading: boolean;
   errorMessage: string | null;
+  errorDetail?: string | null;
   hasCompletedReport: boolean;
   onBackToInput: () => void;
   onUploadVideo?: () => void;
@@ -55,6 +56,7 @@ export const InvestigationProcessView: React.FC<InvestigationProcessViewProps> =
   steps,
   loading,
   errorMessage,
+  errorDetail = null,
   hasCompletedReport,
   onBackToInput,
   onUploadVideo,
@@ -213,15 +215,28 @@ export const InvestigationProcessView: React.FC<InvestigationProcessViewProps> =
         </div>
       </div>
 
-      {/* Error Alert if pipeline failed */}
+      {/* Notice / Error Alert if pipeline stopped or upload required */}
       {errorMessage && (
         <div
-          role="alert"
-          className="rounded-xl border border-rose-500/50 bg-rose-950/50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm text-rose-200"
+          role={requiresUpload ? 'status' : 'alert'}
+          className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm ${
+            requiresUpload
+              ? 'border-amber-500/50 bg-amber-950/35 text-amber-100'
+              : 'border-rose-500/50 bg-rose-950/50 text-rose-200'
+          }`}
         >
-          <div className="flex items-center gap-2.5">
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-            <span>{errorMessage}</span>
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertCircle
+              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                requiresUpload ? 'text-amber-300' : 'text-rose-400'
+              }`}
+            />
+            <div className="space-y-0.5 min-w-0">
+              <div className="font-medium">{errorMessage}</div>
+              {errorDetail && (
+                <div className="text-xs opacity-90 leading-relaxed">{errorDetail}</div>
+              )}
+            </div>
           </div>
           {requiresUpload && onUploadVideo && (
             <button
