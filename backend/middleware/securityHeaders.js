@@ -10,12 +10,13 @@ export function buildSecurityHeadersMiddleware() {
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
+        scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", 'https://apis.google.com'],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
         imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
         mediaSrc: ["'self'", 'data:', 'blob:', 'https:'],
         connectSrc: ["'self'", 'https:', 'ws:', 'wss:'],
+        frameSrc: ["'self'", 'https://*.firebaseapp.com', 'https://*.google.com', 'https://accounts.google.com'],
         frameAncestors: ["'self'", 'https://*.google.com', 'https://*.aistudio.google.com', 'https://*.run.app'],
       },
     },

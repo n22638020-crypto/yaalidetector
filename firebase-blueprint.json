@@ -1,0 +1,220 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated user profile settings for Yaali Detector.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the profile owner."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 255,
+          "description": "Verified account email address (PII, owner-only read)."
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180,
+          "description": "Display full name."
+        },
+        "initials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 6,
+          "description": "Short avatar initials."
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["Free Plan", "Pro Analyst", "Enterprise Team"],
+          "description": "Account plan tier; locked to Free Plan on client creation."
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Preferred display timezone."
+        },
+        "language": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Preferred interface language."
+        },
+        "deepScanDefault": {
+          "type": "boolean",
+          "description": "Whether deep forensic scan is enabled by default."
+        },
+        "notificationsEnabled": {
+          "type": "boolean",
+          "description": "Whether user notifications are enabled."
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "Optional avatar photo URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "email",
+        "fullName",
+        "initials",
+        "plan",
+        "timezone",
+        "language",
+        "deepScanDefault",
+        "notificationsEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReportSummary": {
+      "title": "ReportSummary",
+      "description": "Compact saved verification report summary belonging to a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the report owner."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "description": "Report title."
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Report subtitle."
+        },
+        "mediaType": {
+          "type": "string",
+          "enum": ["Video", "Image", "Text", "Audio"],
+          "description": "Type of verified media."
+        },
+        "result": {
+          "type": "string",
+          "enum": [
+            "REAL",
+            "UNREAL",
+            "UNCERTAIN",
+            "Likely False",
+            "Manipulated",
+            "Likely Real",
+            "Uncertain"
+          ],
+          "description": "Verification verdict."
+        },
+        "confidence": {
+          "type": "number",
+          "description": "Confidence percentage score between 0 and 100."
+        },
+        "saved": {
+          "type": "boolean",
+          "description": "Whether the report is bookmarked/saved."
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Executive summary of findings."
+        },
+        "findings": {
+          "type": "array",
+          "description": "Up to 20 short forensic finding strings."
+        },
+        "sourceUrl": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Optional submitted source URL."
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 255,
+          "description": "Optional uploaded file name."
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Optional remote thumbnail URL (no base64 blobs)."
+        },
+        "uncertaintyNotes": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Optional notes on analysis limitations."
+        },
+        "dateLabel": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Formatted display date label."
+        },
+        "timeLabel": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Formatted display time label."
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Epoch millisecond timestamp for ordering."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "subtitle",
+        "mediaType",
+        "result",
+        "confidence",
+        "saved",
+        "summary",
+        "findings",
+        "dateLabel",
+        "timeLabel",
+        "createdAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile document storing settings and email PII."
+    },
+    "/users/{userId}/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ReportSummary" },
+      "description": "Per-user subcollection of compact saved investigation report summaries."
+    }
+  }
+}

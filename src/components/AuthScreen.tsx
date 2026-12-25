@@ -18,7 +18,16 @@ import {
   Zap,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
-import { loginUser, registerUser } from '../services/apiClient';
+import {
+  loginUser,
+  loginWithFirebaseIdToken,
+  registerUser,
+} from '../services/apiClient';
+import {
+  formatFirebaseAuthError,
+  signInWithGooglePopup,
+  upsertUserProfileDoc,
+} from '../lib/firebase';
 import type { UserProfile } from '../types';
 import { validateAuthForm } from '../utils/truthlens';
 
@@ -26,11 +35,12 @@ interface AuthScreenProps {
   onCompleteAuth: (payload: {
     user: UserProfile;
     mode: 'signup' | 'signin';
+    firebaseUid?: string;
   }) => void | Promise<void>;
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({ onCompleteAuth }) => {
-  const [mode, setMode] = useState<'signup' | 'signin'>('signup');
+  const [mode, setMode] = useState<'signup' | 'signin'>('signin');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -40,6 +50,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onCompleteAuth }) => {
     Partial<Record<'fullName' | 'email' | 'password' | 'agreedToTerms' | 'form', string>>
   >({});
   const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [legalModal, setLegalModal] = useState<'terms' | 'privacy' | null>(null);
   const [scanPulseActive, setScanPulseActive] = useState(false);
 
@@ -114,9 +125,40 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onCompleteAuth }) => {
     }
   };
 
+  const handleGoogleSignIn = async () => {
+    setErrors({});
+    setGoogleLoading(true);
+    try {
+      const { user: fbUser, idToken } = await signInWithGooglePopup();
+      const authResult = await loginWithFirebaseIdToken(idToken);
+      const mergedProfile: UserProfile = {
+        ...authResult.user,
+        photoUrl: authResult.user.photoUrl || fbUser.photoURL || undefined,
+      };
+      try {
+        await upsertUserProfileDoc(fbUser.uid, mergedProfile);
+      } catch (profileErr) {
+        console.warn('Firestore profile sync skipped:', profileErr);
+      }
+      await onCompleteAuth({
+        user: mergedProfile,
+        mode: authResult.isNewUser ? 'signup' : 'signin',
+        firebaseUid: fbUser.uid,
+      });
+    } catch (err: unknown) {
+      setErrors({ form: formatFirebaseAuthError(err) });
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
+
   const handleOAuth = (provider: 'Google' | 'GitHub') => {
+    if (provider === 'Google') {
+      void handleGoogleSignIn();
+      return;
+    }
     setErrors({
-      form: `${provider} SSO is available when OAuth client credentials are configured. Use email and password to sign in securely.`,
+      form: 'GitHub sign-in is not enabled yet. Please use Continue with Google or email and password.',
     });
   };
 
@@ -296,13 +338,46 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onCompleteAuth }) => {
             className="lg:col-span-5 flex justify-center lg:justify-end"
           >
             <div className="tl-card rounded-2xl w-full max-w-[460px] p-7 sm:p-8">
+              <div
+                className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#04142B]/90 border border-cyan-500/20 mb-5"
+                role="tablist"
+                aria-label="Authentication mode"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === 'signin'}
+                  onClick={() => switchMode('signin')}
+                  className={`h-9 rounded-lg text-[13px] font-semibold transition-all cursor-pointer ${
+                    mode === 'signin'
+                      ? 'bg-[#00E5FF]/15 text-[#00E5FF] border border-cyan-400/40 shadow-[0_0_12px_rgba(0,229,255,0.16)]'
+                      : 'text-[#8FA8C8] hover:text-white border border-transparent'
+                  }`}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === 'signup'}
+                  onClick={() => switchMode('signup')}
+                  className={`h-9 rounded-lg text-[13px] font-semibold transition-all cursor-pointer ${
+                    mode === 'signup'
+                      ? 'bg-[#00E5FF]/15 text-[#00E5FF] border border-cyan-400/40 shadow-[0_0_12px_rgba(0,229,255,0.16)]'
+                      : 'text-[#8FA8C8] hover:text-white border border-transparent'
+                  }`}
+                >
+                  Create Account
+                </button>
+              </div>
+
               <h2 className="text-[25px] font-bold text-white tracking-tight">
                 {mode === 'signup' ? 'Create Your Account' : 'Sign In to Yaali Detector'}
               </h2>
               <p className="text-[13.5px] text-[#8FA8C8] mt-1.5 leading-relaxed">
                 {mode === 'signup'
                   ? 'Join Yaali Detector and start verifying media, detecting deepfakes and uncovering the truth.'
-                  : 'Welcome back. Access your investigations, verification reports, and media scanner.'}
+                  : 'Welcome back. Use Google for persistent cloud sign-in, or enter your account password below.'}
               </p>
 
               <form onSubmit={handleSubmit} className="mt-5 space-y-4" noValidate>
@@ -469,7 +544,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onCompleteAuth }) => {
                   whileHover={{ scale: 1.01 }}
                   whileTap={{ scale: 0.99 }}
                   type="submit"
-                  disabled={submitting}
+                  disabled={submitting || googleLoading}
                   className="tl-btn-cyan w-full h-11 rounded-xl font-semibold text-[15px] flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60"
                 >
                   {submitting ? (
@@ -493,8 +568,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onCompleteAuth }) => {
                 <button
                   type="button"
                   onClick={() => handleOAuth('Google')}
-                  disabled={submitting}
-                  className="w-full h-11 rounded-xl bg-[#04142B]/80 border border-cyan-400/30 hover:border-cyan-300/60 hover:bg-[#071D3B] text-white text-[14px] font-medium flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
+                  disabled={submitting || googleLoading}
+                  className="w-full h-11 rounded-xl bg-[#04142B]/80 border border-cyan-400/30 hover:border-cyan-300/60 hover:bg-[#071D3B] text-white text-[14px] font-medium flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-60"
                 >
                   <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
                     <path
@@ -514,14 +589,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onCompleteAuth }) => {
                       d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.71-2.88c-1.07.72-2.44 1.15-4.22 1.15-3.34 0-6.17-1.86-7.05-4.45l-3.67 2.84C3.25 21.31 7.31 24 12 24z"
                     />
                   </svg>
-                  <span>Continue with Google</span>
+                  <span>{googleLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => handleOAuth('GitHub')}
-                  disabled={submitting}
-                  className="w-full h-11 rounded-xl bg-[#04142B]/80 border border-cyan-400/30 hover:border-cyan-300/60 hover:bg-[#071D3B] text-white text-[14px] font-medium flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
+                  disabled={submitting || googleLoading}
+                  className="w-full h-11 rounded-xl bg-[#04142B]/80 border border-cyan-400/30 hover:border-cyan-300/60 hover:bg-[#071D3B] text-white text-[14px] font-medium flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-60"
                 >
                   <svg className="w-4 h-4 fill-white" viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z" />

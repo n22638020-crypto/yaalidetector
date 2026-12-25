@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { AccountReadyScreen } from './components/AccountReadyScreen';
 import { AppShell } from './components/AppShell';
@@ -15,9 +15,20 @@ import {
   SEED_INVESTIGATIONS,
 } from './data/seedData';
 import {
+  deleteReportFromFirestore,
+  listReportSummariesFromFirestore,
+  loadUserProfileDoc,
+  onFirebaseAuthChange,
+  saveReportSummaryToFirestore,
+  signOutFirebase,
+  toggleSavedReportInFirestore,
+  upsertUserProfileDoc,
+} from './lib/firebase';
+import {
   deleteReportApi,
   fetchHistoryInvestigations,
   getAccessToken,
+  loginWithFirebaseIdToken,
   logoutUser,
   searchInvestigationsApi,
   toggleSavedReportApi,
@@ -71,50 +82,147 @@ export default function App() {
   const searchAbortRef = useRef<AbortController | null>(null);
   const [selectedReport, setSelectedReport] = useState<Investigation | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
+  const firebaseUidRef = useRef<string | null>(null);
+  const manualAuthInFlightRef = useRef(false);
 
-  const hydrateUserInvestigations = async () => {
+  const hydrateUserInvestigations = async (fbUid?: string | null) => {
+    let backendRecords: Investigation[] = [];
+    let cloudRecords: Investigation[] = [];
     try {
-      const records = await fetchHistoryInvestigations();
-      setInvestigations(records);
-      const derivedActivities: ActivityItem[] = records.slice(0, 6).map((item) => ({
-        id: `act-${item.id}`,
-        kind:
-          item.result === 'UNREAL' ||
-          item.result === 'Manipulated' ||
-          item.result === 'Likely False'
-            ? 'deepfake'
-            : 'completed',
-        title:
-          item.result === 'UNREAL' ||
-          item.result === 'Manipulated' ||
-          item.result === 'Likely False'
-            ? 'Potential deepfake detected'
-            : 'Investigation completed',
-        subtitle: item.title,
-        timeAgo: item.dateLabel,
-        timestamp: item.createdAt,
-        investigationId: item.id,
-      }));
-      setActivities(derivedActivities);
+      backendRecords = await fetchHistoryInvestigations();
     } catch {
       // Keep current list cleanly if history request cannot complete
     }
+    const targetUid = fbUid ?? firebaseUidRef.current;
+    if (targetUid) {
+      try {
+        cloudRecords = await listReportSummariesFromFirestore(targetUid);
+      } catch {
+        // Non-fatal if Firestore list cannot complete
+      }
+    }
+
+    const byId = new Map<string, Investigation>();
+    for (const item of cloudRecords) {
+      byId.set(item.id, item);
+    }
+    for (const item of backendRecords) {
+      byId.set(item.id, item);
+    }
+    const records = Array.from(byId.values()).sort(
+      (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
+    );
+
+    setInvestigations(records);
+    const derivedActivities: ActivityItem[] = records.slice(0, 6).map((item) => ({
+      id: `act-${item.id}`,
+      kind:
+        item.result === 'UNREAL' ||
+        item.result === 'Manipulated' ||
+        item.result === 'Likely False'
+          ? 'deepfake'
+          : 'completed',
+      title:
+        item.result === 'UNREAL' ||
+        item.result === 'Manipulated' ||
+        item.result === 'Likely False'
+          ? 'Potential deepfake detected'
+          : 'Investigation completed',
+      subtitle: item.title,
+      timeAgo: item.dateLabel,
+      timestamp: item.createdAt,
+      investigationId: item.id,
+    }));
+    setActivities(derivedActivities);
   };
+
+  useEffect(() => {
+    if (autostart) return;
+    let active = true;
+    const unsubscribe = onFirebaseAuthChange(async (fbUser) => {
+      if (!active) return;
+      if (!fbUser) {
+        firebaseUidRef.current = null;
+        return;
+      }
+      firebaseUidRef.current = fbUser.uid;
+      if (manualAuthInFlightRef.current || getAccessToken()) {
+        return;
+      }
+      try {
+        const idToken = await fbUser.getIdToken();
+        const authResult = await loginWithFirebaseIdToken(idToken);
+        if (!active || manualAuthInFlightRef.current) return;
+        let nextUser: UserProfile = {
+          ...authResult.user,
+          photoUrl: authResult.user.photoUrl || fbUser.photoURL || undefined,
+        };
+        try {
+          const cloudProfile = await loadUserProfileDoc(fbUser.uid);
+          if (cloudProfile) {
+            nextUser = {
+              ...nextUser,
+              ...cloudProfile,
+              photoUrl: cloudProfile.photoUrl || nextUser.photoUrl,
+            };
+          } else {
+            await upsertUserProfileDoc(fbUser.uid, nextUser);
+          }
+        } catch {
+          // Keep backend profile if Firestore profile read/sync is unavailable
+        }
+        if (!active) return;
+        setUser(nextUser);
+        await hydrateUserInvestigations(fbUser.uid);
+        if (!active) return;
+        setActiveTab('home');
+        setScreen('workspace');
+      } catch {
+        // Leave user on sign-in screen so they can re-authenticate cleanly
+      }
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [autostart]);
 
   const handleCompleteAuth = async (payload: {
     user: UserProfile;
     mode: 'signup' | 'signin';
+    firebaseUid?: string;
   }) => {
-    setUser(payload.user);
-    if (payload.mode === 'signup') {
-      setInvestigations([]);
-      setActivities([]);
-      setUnreadCount(0);
-      setScreen('account-ready');
-    } else {
-      await hydrateUserInvestigations();
-      setActiveTab('home');
-      setScreen('workspace');
+    manualAuthInFlightRef.current = true;
+    try {
+      let nextUser = payload.user;
+      if (payload.firebaseUid) {
+        firebaseUidRef.current = payload.firebaseUid;
+        try {
+          const cloudProfile = await loadUserProfileDoc(payload.firebaseUid);
+          if (cloudProfile) {
+            nextUser = {
+              ...nextUser,
+              ...cloudProfile,
+              photoUrl: cloudProfile.photoUrl || nextUser.photoUrl,
+            };
+          }
+        } catch {
+          // Keep exchanged profile if Firestore read is unavailable
+        }
+      }
+      setUser(nextUser);
+      if (payload.mode === 'signup') {
+        setInvestigations([]);
+        setActivities([]);
+        setUnreadCount(0);
+        setScreen('account-ready');
+      } else {
+        await hydrateUserInvestigations(payload.firebaseUid || null);
+        setActiveTab('home');
+        setScreen('workspace');
+      }
+    } finally {
+      manualAuthInFlightRef.current = false;
     }
   };
 
@@ -169,6 +277,11 @@ export default function App() {
     setActivities((prev) => [newActivity, ...prev]);
     setUnreadCount((c) => c + 1);
     setSelectedReport(merged);
+    if (firebaseUidRef.current) {
+      void saveReportSummaryToFirestore(firebaseUidRef.current, merged).catch(() => {
+        // Non-fatal cloud mirror failure
+      });
+    }
   };
 
   const handleToggleSaveReport = async (id: string) => {
@@ -235,6 +348,14 @@ export default function App() {
       }
     }
 
+    if (firebaseUidRef.current) {
+      void toggleSavedReportInFirestore(firebaseUidRef.current, id, nextSaved).catch(
+        () => {
+          // Non-fatal cloud mirror failure
+        }
+      );
+    }
+
     if (nextSaved && targetTitle) {
       const now = Date.now();
       setActivities((prev) => [
@@ -272,7 +393,13 @@ export default function App() {
       } catch {
         setInvestigations(snapshot);
         setActiveSearch(activeSnapshot);
+        return;
       }
+    }
+    if (firebaseUidRef.current) {
+      void deleteReportFromFirestore(firebaseUidRef.current, id).catch(() => {
+        // Non-fatal cloud mirror failure
+      });
     }
   };
 
@@ -284,6 +411,11 @@ export default function App() {
       } catch {
         // Preserve local display if offline
       }
+    }
+    if (firebaseUidRef.current) {
+      void upsertUserProfileDoc(firebaseUidRef.current, updated).catch(() => {
+        // Non-fatal cloud mirror failure
+      });
     }
     const now = Date.now();
     setActivities((prev) => [
@@ -455,7 +587,8 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
-    await logoutUser();
+    await Promise.allSettled([logoutUser(), signOutFirebase()]);
+    firebaseUidRef.current = null;
     searchAbortRef.current?.abort();
     searchAbortRef.current = null;
     setUser(DEFAULT_USER_PROFILE);

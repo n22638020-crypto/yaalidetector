@@ -1,0 +1,271 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidPlan(val) {
+      return val in ['Free Plan', 'Pro Analyst', 'Enterprise Team'];
+    }
+
+    function isValidMediaType(val) {
+      return val in ['Video', 'Image', 'Text', 'Audio'];
+    }
+
+    function isValidVerdict(val) {
+      return val in [
+        'REAL',
+        'UNREAL',
+        'UNCERTAIN',
+        'Likely False',
+        'Manipulated',
+        'Likely Real',
+        'Uncertain'
+      ];
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasOnly([
+          'ownerId',
+          'email',
+          'fullName',
+          'initials',
+          'plan',
+          'timezone',
+          'language',
+          'deepScanDefault',
+          'notificationsEnabled',
+          'photoUrl',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 255
+        && data.fullName is string
+        && data.fullName.size() >= 1
+        && data.fullName.size() <= 180
+        && data.initials is string
+        && data.initials.size() >= 1
+        && data.initials.size() <= 6
+        && data.plan is string
+        && isValidPlan(data.plan)
+        && data.timezone is string
+        && data.timezone.size() >= 1
+        && data.timezone.size() <= 100
+        && data.language is string
+        && data.language.size() >= 1
+        && data.language.size() <= 60
+        && data.deepScanDefault is bool
+        && data.notificationsEnabled is bool
+        && isOptionalString(data, 'photoUrl', 1024)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReportSummary(data, userId) {
+      return data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'subtitle',
+          'mediaType',
+          'result',
+          'confidence',
+          'saved',
+          'summary',
+          'findings',
+          'sourceUrl',
+          'fileName',
+          'thumbnailUrl',
+          'uncertaintyNotes',
+          'dateLabel',
+          'timeLabel',
+          'createdAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 255
+        && data.subtitle is string
+        && data.subtitle.size() <= 400
+        && data.mediaType is string
+        && isValidMediaType(data.mediaType)
+        && data.result is string
+        && isValidVerdict(data.result)
+        && data.confidence is number
+        && data.confidence >= 0
+        && data.confidence <= 100
+        && data.saved is bool
+        && data.summary is string
+        && data.summary.size() <= 2000
+        && data.findings is list
+        && data.findings.size() <= 20
+        && (data.findings.size() == 0 || (data.findings[0] is string && data.findings[0].size() <= 500))
+        && isOptionalString(data, 'sourceUrl', 2048)
+        && isOptionalString(data, 'fileName', 255)
+        && isOptionalString(data, 'thumbnailUrl', 2048)
+        && isOptionalString(data, 'uncertaintyNotes', 1000)
+        && data.dateLabel is string
+        && data.dateLabel.size() <= 40
+        && data.timeLabel is string
+        && data.timeLabel.size() <= 40
+        && data.createdAtMs is number
+        && data.createdAtMs > 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Owner-only private profile document (PII isolated; no collection list allowed)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && incoming().keys().hasAll([
+          'ownerId',
+          'email',
+          'fullName',
+          'initials',
+          'plan',
+          'timezone',
+          'language',
+          'deepScanDefault',
+          'notificationsEnabled',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidUserProfile(incoming(), userId)
+        && incoming().plan == 'Free Plan'
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().email == existing().email
+        && incoming().plan == existing().plan
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName',
+            'initials',
+            'timezone',
+            'language',
+            'deepScanDefault',
+            'notificationsEnabled',
+            'photoUrl',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+
+      // Per-user saved investigation report summaries
+      match /reports/{reportId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(reportId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow list: if isSignedIn()
+          && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(reportId)
+          && isOwner(userId)
+          && incoming().keys().hasAll([
+            'ownerId',
+            'title',
+            'subtitle',
+            'mediaType',
+            'result',
+            'confidence',
+            'saved',
+            'summary',
+            'findings',
+            'dateLabel',
+            'timeLabel',
+            'createdAtMs',
+            'createdAt',
+            'updatedAt'
+          ])
+          && isValidReportSummary(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(reportId)
+          && isOwner(userId)
+          && isValidReportSummary(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().createdAtMs == existing().createdAtMs
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'saved',
+              'updatedAt'
+            ])
+          )
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(reportId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId));
+      }
+    }
+  }
+}

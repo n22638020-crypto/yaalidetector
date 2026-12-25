@@ -67,6 +67,7 @@ export interface ApiUserResponse {
   fullName: string;
   plan: UserProfile['plan'];
   initials: string;
+  photoUrl?: string;
   timezone: string;
   language: string;
   deepScanDefault: boolean;
@@ -84,6 +85,7 @@ export function mapApiUserToProfile(apiUser: ApiUserResponse): UserProfile {
       email: apiUser.email,
       plan: apiUser.plan || 'Free Plan',
       initials: apiUser.initials,
+      photoUrl: apiUser.photoUrl,
       timezone: apiUser.timezone,
       language: apiUser.language,
       deepScanDefault: apiUser.deepScanDefault,
@@ -135,6 +137,25 @@ export async function loginUser(payload: {
   setAccessToken(res.accessToken);
   return {
     accessToken: res.accessToken,
+    user: mapApiUserToProfile(res.user),
+  };
+}
+
+export async function loginWithFirebaseIdToken(
+  idToken: string
+): Promise<{ accessToken: string; user: UserProfile; isNewUser: boolean }> {
+  const res = await apiFetch<{
+    accessToken: string;
+    isNewUser?: boolean;
+    user: ApiUserResponse;
+  }>('/api/v1/auth/firebase', {
+    method: 'POST',
+    body: JSON.stringify({ idToken }),
+  });
+  setAccessToken(res.accessToken);
+  return {
+    accessToken: res.accessToken,
+    isNewUser: Boolean(res.isNewUser),
     user: mapApiUserToProfile(res.user),
   };
 }
